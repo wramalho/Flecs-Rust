@@ -126,6 +126,11 @@ fn generate_bindings(c_debug: bool, out_file: &str) {
         bindings = bindings.clang_arg("-DFLECS_SCRIPT");
     }
 
+    #[cfg(feature = "flecs_script_async")]
+    {
+        bindings = bindings.clang_arg("-DFLECS_SCRIPT_ASYNC");
+    }
+
     #[cfg(feature = "flecs_stats")]
     {
         bindings = bindings.clang_arg("-DFLECS_STATS");
@@ -294,6 +299,9 @@ fn main() {
 
         #[cfg(feature = "flecs_script")]
         build.define("FLECS_SCRIPT", None);
+
+        #[cfg(feature = "flecs_script_async")]
+        build.define("FLECS_SCRIPT_ASYNC", None);
 
         #[cfg(feature = "flecs_stats")]
         build.define("FLECS_STATS", None);
