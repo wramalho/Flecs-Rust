@@ -1,0 +1,169 @@
+--- a/flecs_ecs_sys/src/flecs.h
++++ b/flecs_ecs_sys/src/flecs.h
+@@ -1345,13 +1345,9 @@
+ //// Debug macros
+ ////////////////////////////////////////////////////////////////////////////////
+ 
+-#ifndef FLECS_NDEBUG
++/* [flecs-rust] Table locks are taken in all builds (see flecs_check_unlocked). */
+ #define ECS_TABLE_LOCK(world, table) ecs_table_lock(world, table)
+ #define ECS_TABLE_UNLOCK(world, table) ecs_table_unlock(world, table)
+-#else
+-#define ECS_TABLE_LOCK(world, table)
+-#define ECS_TABLE_UNLOCK(world, table)
+-#endif
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+ //// Convenience macros for ctor, dtor, move, and copy
+--- a/flecs_ecs_sys/src/flecs.c
++++ b/flecs_ecs_sys/src/flecs.c
+@@ -5864,6 +5864,14 @@
+     if (deferred) {
+         return true;
+     }
++    /* [flecs-rust] An operation on the world while it is readonly (inside a
++     * frame) would modify storage that systems are iterating. Upstream only
++     * asserts this in debug builds; keep it checked in release. */
++    if (ECS_BIT_IS_SET(stage->world->flags, EcsWorldReadonly)) {
++        ecs_abort(ECS_INVALID_WHILE_READONLY,
++            "cannot modify the world while it is readonly (in a system): "
++            "pass the stage (it.world()) to the operation instead of the world");
++    }
+     flecs_check_exclusive_world_access_write(stage->world);
+     flecs_commands_begin(stage->world, stage);
+     return false;
+@@ -10079,6 +10087,7 @@
+     ecs_id_t component)
+ {
+     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
++    world = ecs_get_world(world); /* [flecs-rust] accept a stage */
+     flecs_poly_assert(world, ecs_world_t);
+     flecs_assert_entity_valid(world, entity, "get");
+     ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
+@@ -10196,6 +10205,7 @@
+     ecs_id_t component)
+ {
+     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
++    world = ecs_get_world(world); /* [flecs-rust] accept a stage */
+     flecs_poly_assert(world, ecs_world_t);
+     ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
+     ecs_check(ecs_id_is_valid(world, component), ECS_INVALID_PARAMETER, NULL);
+@@ -42672,6 +42682,15 @@
+ #define FLECS_LOCKED_STORAGE_MSG(operation) \
+     "a " #operation " failed because the table is locked, to defer pass a stage to the operation instead of a world"
+ 
++/* [flecs-rust] Storage lock checks stay enabled in release builds. Upstream
++ * only asserts them in debug builds; in release a structural change to a
++ * table that is being iterated or borrowed is then undefined behavior, which
++ * the Rust binding must not allow from safe code. */
++#define flecs_check_unlocked(cond, msg)\
++    if (!(cond)) {\
++        ecs_abort(ECS_LOCKED_STORAGE, msg);\
++    }
++
+ /* Cleanup table storage */
+ static void flecs_table_fini_data(
+     ecs_world_t *world,
+@@ -42679,8 +42698,7 @@
+     bool do_on_remove,
+     bool deallocate)
+ {
+-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
+-        FLECS_LOCKED_STORAGE_MSG("table data cleanup"));
++    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table data cleanup"));
+ 
+     if (do_on_remove) {
+         flecs_table_notify_on_remove(world, table);        
+@@ -42817,7 +42835,7 @@
+     flecs_increment_table_version(world, table);
+ 
+     bool is_root = table == &world->store.root;
+-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, FLECS_LOCKED_STORAGE_MSG("table deletion"));
++    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table deletion"));
+     ecs_assert((world->flags & EcsWorldFini) || !table->keep, ECS_INVALID_OPERATION, 
+         "cannot delete table (still in use): '[%s]'",
+         flecs_errstr(ecs_table_str(world, table)));
+@@ -42898,8 +42916,7 @@
+     ecs_world_t *world,
+     ecs_table_t *table)
+ {
+-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
+-        FLECS_LOCKED_STORAGE_MSG("table reset"));
++    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table reset"));
+     flecs_table_clear_edges(world, table);
+ }
+ 
+@@ -43069,8 +43086,7 @@
+     bool construct,
+     bool on_add)
+ {
+-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE,
+-        FLECS_LOCKED_STORAGE_MSG("table append"));
++    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table append"));
+     flecs_table_check_sanity(table);
+ 
+     int32_t count = table->data.count;
+@@ -43201,8 +43217,7 @@
+ {
+     ecs_assert(world != NULL, ECS_INTERNAL_ERROR, NULL);
+     ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
+-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
+-        FLECS_LOCKED_STORAGE_MSG("table delete"));
++    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table delete"));
+ 
+     flecs_table_check_sanity(table);
+ 
+@@ -43369,8 +43384,8 @@
+ {
+     ecs_assert(dst_table != NULL, ECS_INTERNAL_ERROR, NULL);
+     ecs_assert(src_table != NULL, ECS_INTERNAL_ERROR, NULL);
+-    ecs_assert(!dst_table->_->lock, ECS_LOCKED_STORAGE, FLECS_LOCKED_STORAGE_MSG("move"));
+-    ecs_assert(!src_table->_->lock, ECS_LOCKED_STORAGE, FLECS_LOCKED_STORAGE_MSG("move"));
++    flecs_check_unlocked(!dst_table->_->lock, FLECS_LOCKED_STORAGE_MSG("move"));
++    flecs_check_unlocked(!src_table->_->lock, FLECS_LOCKED_STORAGE_MSG("move"));
+ 
+     ecs_assert(src_index >= 0, ECS_INTERNAL_ERROR, NULL);
+     ecs_assert(dst_index >= 0, ECS_INTERNAL_ERROR, NULL);
+@@ -43470,8 +43485,7 @@
+     int32_t to_add,
+     const ecs_entity_t *ids)
+ {
+-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
+-        FLECS_LOCKED_STORAGE_MSG("table bulk append"));
++    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table bulk append"));
+ 
+     /* Update entity index before calling hooks. */
+     int32_t i;
+@@ -43495,8 +43509,7 @@
+     ecs_table_t *table)
+ {
+     ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
+-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
+-        FLECS_LOCKED_STORAGE_MSG("table shrink"));
++    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table shrink"));
+     (void)world;
+ 
+     flecs_table_check_sanity(table);
+@@ -43562,8 +43575,7 @@
+ {    
+     (void)world;
+ 
+-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
+-        FLECS_LOCKED_STORAGE_MSG("table swap"));
++    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table swap"));
+     ecs_assert(row_1 >= 0, ECS_INTERNAL_ERROR, NULL);
+     ecs_assert(row_2 >= 0, ECS_INTERNAL_ERROR, NULL);
+ 
+@@ -43648,10 +43660,8 @@
+     ecs_table_t *dst_table,
+     ecs_table_t *src_table)
+ {
+-    ecs_assert(!src_table->_->lock, ECS_LOCKED_STORAGE,
+-        FLECS_LOCKED_STORAGE_MSG("table merge"));
+-    ecs_assert(!dst_table->_->lock, ECS_LOCKED_STORAGE,
+-        FLECS_LOCKED_STORAGE_MSG("table merge"));
++    flecs_check_unlocked(!src_table->_->lock, FLECS_LOCKED_STORAGE_MSG("table merge"));
++    flecs_check_unlocked(!dst_table->_->lock, FLECS_LOCKED_STORAGE_MSG("table merge"));
+     flecs_table_check_sanity(src_table);
+     flecs_table_check_sanity(dst_table);
+ 

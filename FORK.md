@@ -1,52 +1,78 @@
 # Flecs 4.2 fork of Flecs-Rust
 
 Base: `Indra-db/Flecs-Rust@bf956db9` (Flecs core `6e4cd338a`), upgraded to Flecs **v4.2.0**.
-Maintained until upstream Flecs-Rust ships 4.2 support.
+Maintained at `wramalho/Flecs-Rust` until upstream Flecs-Rust ships 4.2 support.
 
-The Rust API keeps its 4.1 shape. Where Flecs 4.2 removed a core feature the
-binding depends on, the fork restores it in the C core behind `[flecs-rust]`
-markers (`grep -n "flecs-rust" flecs_ecs_sys/src/flecs*.{c,h}`), instead of
-moving the Rust API to the C++ 4.2 style (`it.stage()`, `entity.mut(stage)`).
+The Rust API follows Flecs 4.2's model instead of emulating 4.1: **operations on
+the world execute immediately; operations on a stage are queued.** Safety comes
+from Rust-side borrow guards backed by Flecs table locks, and from C checks this
+fork keeps on in release builds, so misuse is a checked error, never UB.
 
-## C core (`flecs_ecs_sys/src/flecs.c`, `flecs.h`, `flecs_rust.{c,h}`)
+## C core: pristine Flecs + a patch series
 
-- **Rebased Flecs-Rust patch** (`ecs_get_ptr_t`, `FLECS_MUT_ALIAS_LOCKS`, `flecs_record_get_id`,
-  `on_replace` `prev_table` / `it.other_table`) onto v4.2.0. `flecs_record_get_id` follows 4.2's
-  inherited-component lookup. Dropped hunks fixed upstream (destructive move without `move_ctor`,
+`flecs_ecs_sys/src/flecs.{c,h}` are generated, never edited directly:
+
+```
+Flecs $(cat flecs_ecs_sys/patches/FLECS_VERSION)  (distr/flecs.{c,h})
+  + flecs_ecs_sys/patches/0001-flecs-rust-carried-changes.patch
+  + flecs_ecs_sys/patches/0002-native-stage-model.patch
+```
+
+- `scripts/update-flecs.sh --check` verifies it (CI job `flecs-patches`).
+- `scripts/update-flecs.sh <tag>` moves to another Flecs release; if a patch
+  stops applying, fix the sources by hand and run `scripts/update-flecs.sh --refresh`
+  (rewrites the last patch). Then `scripts/regen-bindings.sh` and the tests.
+- **0001**: upstream Flecs-Rust's own C changes, rebased onto 4.2.0 (`ecs_get_ptr_t`,
+  `FLECS_MUT_ALIAS_LOCKS` column locks, `flecs_record_get_id` following 4.2's
+  inherited-component lookup, `on_replace` with `prev_table` / `it.other_table`).
+  Hunks fixed upstream are dropped (destructive move without `move_ctor`,
   `ecs_entity_init` `.set`).
-- **World defer mode** (removed from the 4.2 core). `ecs_stage_t::rust_defer` + `flecs_is_deferred()`,
-  used at every point where 4.2 decides between queueing and executing (formerly
-  `ecs_is_stage(world)`). The world queues on stage 0 while:
-  - the binding defers it (`ecs_rust_defer_begin/end/suspend/resume`, Rust `World::defer*`);
-  - it is readonly (4.1 behavior; single-threaded only, asserts otherwise);
-  - a **binding callback** runs (`flecs_rust_cb_begin/end` around hooks, observers and systems whose
-    `callback_ctx`/`run_ctx` is set). C core callbacks are unaffected.
+- **0002**: this fork's changes, each marked `[flecs-rust]`:
+  - table lock checks (`flecs_check_unlocked`, `ECS_TABLE_LOCK`) in all builds;
+  - modifying the world while it is readonly (in a system) aborts in all builds;
+  - `flecs_record_get_id` / `flecs_record_get_mut_id` accept a stage.
 
-  The outermost `defer_end` flushes only at top level: inside an operation, system run, emit or
-  readonly frame the enclosing scope flushes, as in 4.1. `flecs_suspend_readonly` saves/clears the
-  depth so component registration and naming run immediately.
-- **`with` id** (removed from the 4.2 core): `ecs_stage_t::rust_with`, applied to new entities in
-  `ecs_entity_init`; `ecs_rust_set_with/get_with`.
-- **`ecs_rust_iter_world(it)`**: the world handle callbacks get, with 4.1 semantics (the stage inside
-  an operation/system/frame, else the actual world).
-- `ecs_rust_set` leaves the command scope open; `set_helper` closes it after writing the value
-  (same fix as 4.2 C++ `write_component`).
-- `flecs_record_get_id` / `flecs_record_get_mut_id` accept a stage.
+`flecs_rust.{c,h}` (binding shims, not part of Flecs) are edited directly:
+`ecs_record_find`, `flecs_components_get_any`, `iter_world`.
 
-## Build
-- `build.rs` enables the features 4.2 moved to addons (`FLECS_PREFAB`, `FLECS_CACHED_QUERIES`,
-  `FLECS_QUERY_PLANS`, `FLECS_ENTITY_RANGES`, `FLECS_FRAME`, `FLECS_CONSTRAINT_TRAITS`, `FLECS_MULTI_WORLD`).
-- Regenerate bindings after any C header change: `nix develop <shell> -c scripts/regen-bindings.sh`.
+## Rust API: the stage model
 
-## Rust API changes (follow upstream 4.2)
-- Builtin entity ids renumbered in 4.2: `c_types.rs` synced; `flecs_ids.rs` tests guard it.
-- `flecs::Override` -> `flecs::Copy` (deprecated type alias kept); `OnInstantiatePolicy::Copy`;
+| Flecs-Rust 0.2 (Flecs 4.1) | This fork (Flecs 4.2) |
+| :--- | :--- |
+| `world.defer_begin(); …; world.defer_end();` | `world.defer(\|stage\| { … })` |
+| `world.defer(\|\| e.set(..))` | `world.defer(\|stage\| { e.mut_current_stage(stage).set(..); })` |
+| `world.entity()` inside `defer` | `stage.entity()`; keep it with `world.entity_from_id(id)` |
+| `defer_suspend` / `defer_resume` / `is_deferred` / `is_defer_suspended` | removed: use the world for immediate, a stage for queued |
+| `world.with(id, \|\| …)`, `e.with(\|\| …)`, `with_first/second/enum*` | removed (gone from Flecs 4.2): add the id explicitly, or `e.scope(\|w\| …)` for `ChildOf` |
+| `it.world()` in systems/observers | the iteration's stage: operations through it, and through `it.entity(i)`, are queued until the callback's scope ends |
+| `q.each_iter(…)` inside `defer` | `q.iter_stage(stage).each_iter(…)` |
+
+- `world.defer` merges once, when the outermost scope ends (also on panic). The
+  stage is a borrow of the closure and cannot escape it. Called on a stage
+  (inside a system), `func` gets that stage.
+- Borrow guards (`get`, column guards, entity slices) lock the tables they read
+  (`StorageLock`). A structural change to a locked table through a captured
+  world handle is a `LOCKED_STORAGE` abort instead of a dangling reference;
+  route it through the stage instead.
+
+Other 4.2 changes, following upstream:
+
+- Builtin entity ids renumbered: `c_types.rs` synced; `flecs_ids.rs` tests guard it.
+- `flecs::Override` → `flecs::Copy` (deprecated alias kept); `OnInstantiatePolicy::Copy`;
   the derive accepts `(OnInstantiate, Override)` and `(OnInstantiate, Copy)`.
-- Removed with the core feature: `SlotOf`, `EntityView::slot_of/slot` (use `Parent` storage +
-  `inst.target(prefab_child)`), `DefaultChildComponent`, `TableIter::to_str`.
-- Explicit stages queue until merged (`refs_from_stage` merges).
-- New shims in `flecs_ecs_sys`: `ecs_record_find`, `flecs_components_get_any`, `iter_world`.
+- Removed with the core feature: `SlotOf`, `EntityView::slot_of/slot` (use `Parent`
+  storage + `inst.target(prefab_child)`), `DefaultChildComponent`, `TableIter::to_str`.
+- `build.rs` enables the features 4.2 moved to addons (`FLECS_PREFAB`,
+  `FLECS_CACHED_QUERIES`, `FLECS_QUERY_PLANS`, `FLECS_ENTITY_RANGES`, `FLECS_FRAME`,
+  `FLECS_CONSTRAINT_TRAITS`, `FLECS_MULTI_WORLD`).
 
-## Status
-`cargo test -p flecs_ecs`: all suites pass (2300 integration, 327 doctests) except `compile_fail`,
-whose four `*_not_send` stderr snapshots also mismatch on the unmodified base (rustc drift).
+## Status and testing
+
+`cargo test --workspace`: all pass (2285 integration, 331 doctests). The
+`compile_fail` stderr snapshots include std source snippets that rustc prints
+only with the `rust-src` component, which CI installs. A toolchain without it
+(nix's rustc) mismatches on exactly those lines; the native branch matches the
+snapshots otherwise (checked on 1.97.1). Never bless them without `rust-src`.
+
+The superseded first attempt (4.1 API restored in C) is kept on
+`archive/flecs-4.2-emulate-4.1` (local only).
