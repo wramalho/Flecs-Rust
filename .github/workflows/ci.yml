@@ -38,7 +38,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [macos-14, macos-15, ubuntu-22.04, windows-2022]
+        os: [macos-15, ubuntu-22.04, windows-2022]
     name: cargo clippy + test (1.97)
     steps:
       - uses: actions/checkout@v6
@@ -61,13 +61,11 @@ jobs:
     name: committed bindings match regeneration
     steps:
       - uses: actions/checkout@v6
-      - name: install MSRV toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_MIN_VER }}
-          components: rustfmt
+      # bindgen output depends on the libclang version (e.g. `const T*` fields), so
+      # regenerate with the flake's pinned toolchain, exactly as locally.
+      - uses: cachix/install-nix-action@v31
       - name: regenerate bindings
-        run: cargo build -p flecs_ecs --features flecs_regenerate_binding
+        run: nix develop .#msrv --command cargo build -p flecs_ecs --features flecs_regenerate_binding
       - name: check for drift
         run: git diff --exit-code flecs_ecs_sys/src/bindings.rs flecs_ecs_sys/src/bindings_release.rs
 

@@ -62,6 +62,11 @@ Other 4.2 changes, following upstream:
   the derive accepts `(OnInstantiate, Override)` and `(OnInstantiate, Copy)`.
 - Removed with the core feature: `SlotOf`, `EntityView::slot_of/slot` (use `Parent`
   storage + `inst.target(prefab_child)`), `DefaultChildComponent`, `TableIter::to_str`.
+- Toolchain: `nix develop` (current Rust, C toolchain, libclang for bindgen) or
+  `nix develop .#msrv` (rustc 1.97.1, as CI). `scripts/regen-bindings.sh` enters the
+  dev shell itself. Bindings depend on the libclang version (nix's libclang 21 emits
+  `*mut` for `const T*` struct fields such as `ecs_query_iter_t::ops`, as upstream's
+  committed bindings do), so CI's `bindings-check` regenerates inside the flake too.
 - `build.rs` enables the features 4.2 moved to addons (`FLECS_PREFAB`,
   `FLECS_CACHED_QUERIES`, `FLECS_QUERY_PLANS`, `FLECS_ENTITY_RANGES`, `FLECS_FRAME`,
   `FLECS_CONSTRAINT_TRAITS`, `FLECS_MULTI_WORLD`).
