@@ -3653,6 +3653,47 @@ fn query_iter_entities() {
     });
 }
 
+// ─── iter_frame_offset ────────────────────────────────────────────────────────
+
+#[test]
+fn query_iter_frame_offset() {
+    let world = World::new();
+
+    // Three distinct tables, all matching `&Position`, with 2, 3 and 2 entities.
+    for i in 0..2 {
+        world.entity().set(Position { x: i, y: i }).add(TagA::id());
+    }
+    for i in 0..3 {
+        world.entity().set(Position { x: i, y: i }).add(TagB::id());
+    }
+    for i in 0..2 {
+        world.entity().set(Position { x: i, y: i }).add(TagC::id());
+    }
+
+    let query = world.new_query::<&Position>();
+
+    let mut offset = 0usize;
+    let mut total = 0usize;
+    let mut batches = 0usize;
+
+    query.run(|mut it| {
+        while it.next() {
+            assert_eq!(
+                it.frame_offset(),
+                offset,
+                "frame_offset must equal the entities returned by earlier batches"
+            );
+            offset += it.count();
+            total += it.count();
+            batches += 1;
+        }
+    });
+
+    assert_eq!(batches, 3);
+    assert_eq!(total, 7);
+    assert_eq!(offset, total);
+}
+
 // ─── iter_get_pair_w_id ───────────────────────────────────────────────────────
 
 #[test]
