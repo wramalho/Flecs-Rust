@@ -299,7 +299,7 @@ ecs_rust_set_t ecs_rust_set(
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
     ecs_check(ecs_is_alive(world, entity), ECS_INVALID_PARAMETER, NULL);
 
-    bool deferred = ecs_is_stage(world);
+    bool deferred = flecs_is_deferred(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     ecs_rust_set_t result;
 
@@ -401,4 +401,218 @@ size_t ecs_rust_sizeof_ecs_stack_t(void) {
 
 size_t ecs_rust_sizeof_ecs_stack_cursor_t(void) {
     return sizeof(ecs_stack_cursor_t);
+}
+
+/* ---------------------------------------------------------------------------
+ * [flecs-rust] World defer mode.
+ *
+ * Flecs 4.2 removed defer mode from the world: operations passed the world
+ * execute immediately and only stages queue. The Rust API keeps
+ * World::defer_begin/defer_end/defer/defer_suspend/defer_resume, which the
+ * binding also relies on to keep borrowed component and table storage stable
+ * while user closures run. While a world is deferred, every operation passed
+ * the world handle is queued on stage 0 (see flecs_is_deferred) and flushed
+ * by the outermost ecs_rust_defer_end. Stages are unaffected: they always
+ * queue.
+ * ------------------------------------------------------------------------- */
+
+static ecs_stage_t* flecs_rust_defer_stage(
+    const ecs_world_t *world)
+{
+    if (!flecs_poly_is(world, ecs_world_t)) {
+        return NULL; /* A stage is always deferred. */
+    }
+    ecs_assert(world->stage_count > 0, ECS_INTERNAL_ERROR, NULL);
+    return world->stages[0];
+}
+
+bool ecs_rust_defer_begin(
+    ecs_world_t *world)
+{
+    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+    ecs_stage_t *stage = flecs_rust_defer_stage(world);
+    if (!stage) {
+        return false;
+    }
+    ecs_check(stage->rust_defer >= 0, ECS_INVALID_OPERATION,
+        "cannot defer_begin() while deferring is suspended");
+    return stage->rust_defer ++ == 0;
+error:
+    return false;
+}
+
+bool ecs_rust_defer_end(
+    ecs_world_t *world)
+{
+    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+    ecs_stage_t *stage = flecs_rust_defer_stage(world);
+    if (!stage) {
+        return false;
+    }
+    ecs_check(stage->rust_defer > 0, ECS_INVALID_OPERATION,
+        "defer_end() called without matching defer_begin()");
+    if (-- stage->rust_defer) {
+        return false;
+    }
+    /* While readonly (inside a frame) the queue is merged by readonly_end;
+     * inside an operation or system run (nested command scope) it is flushed
+     * when that scope ends. Same as 4.1, where both held a defer level. */
+    if (ECS_BIT_IS_SET(world->flags, EcsWorldReadonly) ||
+        stage->cmd != &stage->cmd_root)
+    {
+        return false;
+    }
+    /* Outermost end: flush with deferring off, so commands issued by hooks
+     * and observers during the flush run as they would outside defer. */
+    flecs_commands_flush(world, stage);
+    return true;
+error:
+    return false;
+}
+
+bool ecs_rust_is_deferred(
+    const ecs_world_t *world)
+{
+    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+    return flecs_is_deferred(world);
+error:
+    return false;
+}
+
+bool ecs_rust_is_defer_suspended(
+    const ecs_world_t *world)
+{
+    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+    ecs_stage_t *stage = flecs_rust_defer_stage(world);
+    return stage && stage->rust_defer < 0;
+error:
+    return false;
+}
+
+void ecs_rust_defer_suspend(
+    ecs_world_t *world)
+{
+    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+    ecs_stage_t *stage = flecs_rust_defer_stage(world);
+    if (!stage) {
+        return;
+    }
+    ecs_check(stage->rust_defer > 0, ECS_INVALID_OPERATION,
+        "defer_suspend() called while not deferred");
+    stage->rust_defer = -stage->rust_defer;
+error:
+    return;
+}
+
+void ecs_rust_defer_resume(
+    ecs_world_t *world)
+{
+    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+    ecs_stage_t *stage = flecs_rust_defer_stage(world);
+    if (!stage) {
+        return;
+    }
+    ecs_check(stage->rust_defer < 0, ECS_INVALID_OPERATION,
+        "defer_resume() called while not suspended");
+    stage->rust_defer = -stage->rust_defer;
+error:
+    return;
+}
+
+/* [flecs-rust] "with" id for entity creation (removed from the 4.2 core).
+ * Entities created with ecs_entity_init() on this world/stage get the id. */
+ecs_id_t ecs_rust_set_with(
+    ecs_world_t *world,
+    ecs_id_t id)
+{
+    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+    ecs_stage_t *stage = flecs_stage_from_world(&world);
+    ecs_id_t prev = stage->rust_with;
+    stage->rust_with = id;
+    return prev;
+error:
+    return 0;
+}
+
+ecs_id_t ecs_rust_get_with(
+    const ecs_world_t *world)
+{
+    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+    const ecs_stage_t *stage = flecs_stage_from_readonly_world(world);
+    return stage->rust_with;
+error:
+    return 0;
+}
+
+/* [flecs-rust] World handle for code running inside an iterator callback.
+ * Flecs 4.2 always reports a stage in it->stage. Operations on that stage are
+ * queued, which is what callbacks need while an operation, system run or
+ * readonly frame is in progress (4.1 deferred the world implicitly there).
+ * Outside of those (top-level query iteration on the world), return the
+ * actual world, like 4.1 did, so APIs that need it keep working. */
+ecs_world_t* ecs_rust_iter_world(
+    const ecs_iter_t *it)
+{
+    ecs_check(it != NULL, ECS_INVALID_PARAMETER, NULL);
+    ecs_world_t *stage = it->stage;
+    ecs_world_t *world = it->world;
+    if (!stage || !world) {
+        return stage ? stage : world;
+    }
+    if (!flecs_poly_is(stage, ecs_stage_t)) {
+        return stage; /* Already the world. */
+    }
+    ecs_stage_t *s = (ecs_stage_t*)stage;
+    if (ECS_BIT_IS_SET(world->flags, EcsWorldReadonly) ||
+        s != world->stages[0] ||
+        s->cmd != &s->cmd_root) /* inside an operation / system run */
+    {
+        return stage;
+    }
+    return world;
+error:
+    return NULL;
+}
+
+/* [flecs-rust] See flecs_rust_cb_begin() in flecs.c. Not used for
+ * multithreaded execution: stage 0 belongs to the main thread there, and
+ * world operations from worker threads already assert in readonly mode. */
+bool flecs_rust_cb_begin(
+    const ecs_world_t *world,
+    bool is_binding_callback)
+{
+    if (!is_binding_callback || !world) {
+        return false;
+    }
+    ecs_world_t *w = ECS_CONST_CAST(ecs_world_t*, ecs_get_world(world));
+    if (!w->stage_count || (w->flags & EcsWorldMultiThreaded)) {
+        return false;
+    }
+    ecs_stage_t *s = w->stages[0];
+    if (s->rust_defer < 0) {
+        return false; /* Deferring suspended by the application. */
+    }
+    s->rust_defer ++;
+    return true;
+}
+
+void flecs_rust_cb_end(
+    const ecs_world_t *world,
+    bool begun)
+{
+    if (!begun) {
+        return;
+    }
+    ecs_world_t *w = ECS_CONST_CAST(ecs_world_t*, ecs_get_world(world));
+    ecs_stage_t *s = w->stages[0];
+    ecs_assert(s->rust_defer > 0, ECS_INTERNAL_ERROR,
+        "unbalanced defer_begin()/defer_end() in callback");
+    if (-- s->rust_defer) {
+        return;
+    }
+    /* Callbacks run inside an operation, system run, emit or frame, which
+     * flushes the queue when it ends; only flush here at top level. */
+    if (!ECS_BIT_IS_SET(w->flags, EcsWorldReadonly) && s->cmd == &s->cmd_root) {
+        flecs_commands_flush(w, s);
+    }
 }

@@ -195,7 +195,7 @@ fn component_traits_oninstantiate_trait_override_16() {
     // Register component with trait. Optional, since this is the default behavior.
     world
     .component::<Mass>()
-    .add_trait::<(flecs::OnInstantiate, flecs::Override)>();
+    .add_trait::<(flecs::OnInstantiate, flecs::Copy)>();
 
     let base = world.entity().set(Mass { value: 100.0 });
     let inst = world.entity().is_a(base); // Mass is copied to inst

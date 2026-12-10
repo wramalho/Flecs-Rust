@@ -2429,7 +2429,10 @@ fn flecs_docs_prefabs_compile_test() {
     let inst_cockpit = inst.lookup("Cockpit");
 
     let spaceship = world.prefab_named("Spaceship");
-    let cockpit = world.prefab_named("Cockpit").child_of(spaceship).slot(); // Defaults to (SlotOf, spaceship)
+    // Prefab child with `Parent` storage: usable as a slot (Flecs 4.2)
+    let cockpit = world
+        .entity_named_with_parent(spaceship, "Cockpit")
+        .add(flecs::Prefab::ID);
 
     // Instantiate the prefab hierarchy
     let inst = world.entity().is_a(spaceship);

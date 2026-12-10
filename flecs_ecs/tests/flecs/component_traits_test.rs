@@ -93,7 +93,7 @@ fn on_instantiate_override_explicit() {
 
     let c = world.component::<TraitOnInstantiateOverride>();
     let c = c.entity_view(&world);
-    assert!(c.has((flecs::OnInstantiate::ID, flecs::Override::ID)));
+    assert!(c.has((flecs::OnInstantiate::ID, flecs::Copy::ID)));
     assert!(!c.has(flecs::DontFragment::ID));
 }
 
@@ -107,7 +107,7 @@ fn on_instantiate_override_implicit() {
     assert!(e.has(TraitOnInstantiateOverride::id()));
 
     let c = world.entity_from_id(TraitOnInstantiateOverride::entity_id(&world));
-    assert!(c.has((flecs::OnInstantiate::ID, flecs::Override::ID)));
+    assert!(c.has((flecs::OnInstantiate::ID, flecs::Copy::ID)));
     assert!(!c.has(flecs::DontFragment::ID));
 }
 

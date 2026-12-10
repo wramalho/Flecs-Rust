@@ -155,7 +155,9 @@ impl<'a> Table<'a> {
     /// `Table` is used.
     pub unsafe fn new(world: impl WorldProvider<'a>, table: NonNull<sys::ecs_table_t>) -> Self {
         Self {
-            world: world.world(),
+            // Tables belong to the actual world; Flecs 4.2 hands callbacks a
+            // stage, which table APIs (type index lookups, ...) reject.
+            world: world.world().real_world(),
             table,
         }
     }

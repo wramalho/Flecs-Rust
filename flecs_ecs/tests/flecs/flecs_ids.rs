@@ -155,10 +155,6 @@ fn test_c_vs_rust_ids() {
         assert_eq!(flecs::Component::ID, sys::FLECS_IDEcsComponentID_);
         assert_eq!(flecs::Identifier::ID, sys::FLECS_IDEcsIdentifierID_);
         assert_eq!(flecs::Poly::ID, sys::FLECS_IDEcsPolyID_);
-        assert_eq!(
-            flecs::DefaultChildComponent::ID,
-            sys::FLECS_IDEcsDefaultChildComponentID_
-        );
 
         // Poly target components
         assert_eq!(flecs::Query, sys::EcsQuery);
@@ -172,7 +168,6 @@ fn test_c_vs_rust_ids() {
         assert_eq!(flecs::Prefab, sys::EcsPrefab);
         assert_eq!(flecs::Disabled, sys::EcsDisabled);
         assert_eq!(flecs::NotQueryable, sys::EcsNotQueryable);
-        assert_eq!(flecs::SlotOf, sys::EcsSlotOf);
         assert_eq!(flecs::OrderedChildren, sys::EcsOrderedChildren);
         //assert_eq!(flecs::Flag, sys::EcsFlag);
         assert_eq!(flecs::Monitor, sys::EcsMonitor);
@@ -203,7 +198,7 @@ fn test_c_vs_rust_ids() {
 
         // OnInstantiate traits
         assert_eq!(flecs::OnInstantiate, sys::EcsOnInstantiate);
-        assert_eq!(flecs::Override, sys::EcsOverride);
+        assert_eq!(flecs::Copy, sys::EcsCopy);
         assert_eq!(flecs::Inherit, sys::EcsInherit);
         assert_eq!(flecs::DontInherit, sys::EcsDontInherit);
 

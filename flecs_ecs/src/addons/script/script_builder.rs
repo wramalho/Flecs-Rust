@@ -20,6 +20,8 @@ impl<'a> ScriptBuilder<'a> {
                 entity: 0,
                 filename: core::ptr::null(),
                 code: core::ptr::null(),
+                skip_unknown: false,
+                ir: false,
             },
             world: world.world(),
         }
@@ -43,6 +45,8 @@ impl<'a> ScriptBuilder<'a> {
                 entity: unsafe { sys::ecs_entity_init(world.world_ptr_mut(), &entity_desc) },
                 filename: core::ptr::null(),
                 code: core::ptr::null(),
+                skip_unknown: false,
+                ir: false,
             },
             world: world.world(),
         }
@@ -59,6 +63,8 @@ impl<'a> ScriptBuilder<'a> {
                 entity: entity.into().into(),
                 filename: core::ptr::null(),
                 code: core::ptr::null(),
+                skip_unknown: false,
+                ir: false,
             },
             world: world.world(),
         }

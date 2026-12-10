@@ -1723,7 +1723,7 @@ pub(crate) fn flecs_field_with_size(it: &sys::ecs_iter_t, _size: usize, index: i
     #[cfg(any(debug_assertions, feature = "flecs_force_enable_ecs_asserts"))]
     {
         ecs_assert!(
-            (unsafe { sys::ecs_id_get_flags(it.stage, sys::ecs_field_id(it, index)) }
+            (unsafe { sys::ecs_id_get_flags(sys::iter_world(&it), sys::ecs_field_id(it, index)) }
                 & sys::EcsIdSparse)
                 == 0,
             FlecsErrorCode::InvalidOperation,

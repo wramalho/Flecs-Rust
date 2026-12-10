@@ -229,6 +229,8 @@ fn refs_from_stage() {
     // world.stage(0) gives the default stage (mirrors C++ world.get_stage(0)).
     let stage = world.stage(0);
     let e = stage.entity().set(Position { x: 10, y: 20 });
+    // Flecs 4.2: operations on an explicit stage are queued until merged.
+    stage.merge();
     let mut r = e.cached_ref(id::<Position>());
     r.get(|pos| {
         assert_eq!(pos.x, 10);
