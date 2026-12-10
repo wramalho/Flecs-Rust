@@ -1,0 +1,1234 @@
+--- a/flecs_ecs_sys/src/flecs.h
++++ b/flecs_ecs_sys/src/flecs.h
+@@ -1569,6 +1565,11 @@
+ /** Information about a (component) ID, such as type info and tables with the ID. */
+ typedef struct ecs_component_record_t ecs_component_record_t;
+ 
++/** the void* returned from flecs_record_get_id fns which optionally returns origin of the ptr when FLECS_MUT_ALIAS_LOCKS is defined` */
++#ifdef FLECS_MUT_ALIAS_LOCKS
++typedef struct ecs_get_ptr_t ecs_get_ptr_t;
++#endif
++
+ /** A poly object.
+  * A poly (short for polymorph) object is an object that has a variable list of
+  * capabilities, determined by a mixin table. This is the current list of types
+@@ -4817,7 +4818,10 @@
+     /** Callback that is invoked with the existing and new value before the
+      * value is assigned. Invoked after on_add and before on_set. Registering
+      * an on_replace hook prevents using operations that return a mutable
+-     * pointer to the component, like get_mut(), ensure(), and emplace(). */
++     * pointer to the component, like get_mut(), ensure(), and emplace().
++     * The iterator's other_table field is set to the table of the entity
++     * before the operation. To find out whether the component existed before
++     * the operation, call ecs_table_has_id() on other_table. */
+     ecs_iter_action_t on_replace;
+ 
+     /** Callback that is invoked before the on_set/OnSet hooks and observers are
+@@ -5730,6 +5734,34 @@
+     ecs_flags32_t removed_flags;
+ } ecs_table_diff_t;
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++/** safety information of where the ptr from `get` functions originates from.
++ * when component record is null, that means it comes from a table.
++ * when table is null, that means it comes from a sparse storage.
++ * this is used for column locking / component record locking.
++ */
++typedef struct ecs_lock_target_t{
++    ecs_component_record_t *cr;
++    ecs_table_t *table;
++    int16_t column_index;
++} ecs_lock_target_t;
++
++/* a wrapper around a void* which represents a component pointer. 
++ * When FLECS_MUT_ALIAS_LOCKS is defined, then this also provides additional safety information about the pointer.
++ */
++struct ecs_get_ptr_t{
++    void *ptr;
++    ecs_lock_target_t lock_target;
++};
++
++#else
++
++/* When FLECS_MUT_ALIAS_LOCKS is not defined, ecs_get_ptr_t is just a void* 
++ * for zero-overhead abstraction */
++typedef void* ecs_get_ptr_t;
++
++#endif
++
+ /** Get the record for an entity.
+  * An entity record contains the table and row for the entity.
+  * 
+@@ -5772,6 +5804,55 @@
+ ecs_entity_t flecs_entity_get_id(
+     const ecs_record_t *record);
+ 
++/** Get an immutable pointer to a component by providing the entity record.
++ * This operation obtains a const pointer to the requested component. The
++ * operation accepts the component entity id.
++ * 
++ * This operation can return inherited components reachable through an `IsA`
++ * relationship.
++ *
++ * @param world The world.
++ * @param entity The entity.
++ * @param r The entity record.
++ * @param component The component to get.
++ * @return The component pointer, NULL if the entity does not have the component.
++ *
++ * @see ecs_get_id()
++ * @see ecs_get_mut_id()
++ * @see flecs_record_get_mut_id()
++ */
++FLECS_API
++FLECS_ALWAYS_INLINE ecs_get_ptr_t flecs_record_get_id(
++    const ecs_world_t *world,
++    ecs_entity_t entity,
++    const ecs_record_t *r,
++    ecs_id_t component);
++
++/**
++ * Get a mutable pointer to a component, providing the entity record.
++ * This operation obtains a mutable pointer to the requested component. The
++ * operation accepts the component entity id.
++ *
++ * Unlike flecs_record_get_id(), this operation does not return inherited components.
++ * This is to prevent errors where an application accidentally resolves an
++ * inherited component shared with many entities and modifies it, while thinking
++ * it is modifying an owned component.
++ *
++ * @param world The world.
++ * @param r The entity record.
++ * @param component The component to get.
++ * @return The component pointer, NULL if the entity does not have the component.
++ * 
++ * @see flecs_record_get_id()
++ * @see ecs_get_mut_id()
++ * @see ecs_get_id()
++ */
++FLECS_API
++FLECS_ALWAYS_INLINE ecs_get_ptr_t flecs_record_get_mut_id(
++    const ecs_world_t *world,
++    const ecs_record_t *r,
++    ecs_id_t component);
++
+ /** Get a component from an entity record.
+  * This operation returns a pointer to a component for the entity
+  * associated with the provided record.
+@@ -6015,6 +6096,186 @@
+     ecs_id_t *id_ptr,
+     ecs_table_diff_t *diff);
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++
++/** Begin read lock on sparse component record.
++ * a sparse id is a component marked either as sparse or non-fragmenting
++ * 
++ * @param cr The component record.
++ * @return true if the mut alias was violated, false otherwise.
++ */
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_sparse_id_record_read_begin(
++    ecs_component_record_t *cr);
++
++/** End read lock on sparse component record. 
++ * a sparse id is a component marked either as sparse or non-fragmenting
++ * 
++ * @param cr The component record.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_sparse_id_record_read_end(
++    ecs_component_record_t *cr);
++
++/** Begin write lock on sparse component record. 
++ * a sparse id is a component marked either as sparse or non-fragmenting
++ * 
++ * @param cr The component record.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_sparse_id_record_write_begin(
++    ecs_component_record_t *cr);
++
++/** End write lock on sparse component record. 
++ * a sparse id is a component marked either as sparse or non-fragmenting
++ * 
++ * @param cr The component record.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_sparse_id_record_write_end(
++    ecs_component_record_t *cr);
++
++/** Begin read lock on table column. 
++ * 
++ * @param table The table.
++ * @param column_index The column index in the table.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_table_column_read_begin(
++    ecs_table_t *table,
++    const int16_t column_index);
++
++/** End read lock on table column. 
++ * 
++ * @param table The table.
++ * @param column_index The column index in the table.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_table_column_read_end(
++    ecs_table_t *table,
++    const int16_t column_index);
++
++/** Begin write lock on table column. 
++ * 
++ * @param table The table.
++ * @param column_index The column index in the table.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_table_column_write_begin(
++    ecs_table_t *table,
++    const int16_t column_index);
++
++/** End write lock on table column. 
++ * 
++ * @param table The table.
++ * @param column_index The column index in the table.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_table_column_write_end(
++    ecs_table_t *table,
++    const int16_t column_index);
++
++/** Begin read lock on sparse component record in multithreaded context. 
++ * a sparse id is a component marked either as sparse or non-fragmenting
++ *
++ * @param cr The component record.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_sparse_id_record_read_begin_multithreaded(
++    ecs_component_record_t *cr);
++
++/** End read lock on sparse component record in multithreaded context. 
++ * a sparse id is a component marked either as sparse or non-fragmenting
++ *
++ * @param cr The component record.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_sparse_id_record_read_end_multithreaded(
++    ecs_component_record_t *cr);
++
++/** Begin write lock on sparse component record in multithreaded context. 
++ * a sparse id is a component marked either as sparse or non-fragmenting
++ * 
++ * @param cr The component record.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_sparse_id_record_write_begin_multithreaded(
++    ecs_component_record_t *cr);
++
++/** End write lock on sparse component record in multithreaded context. 
++ * a sparse id is a component marked either as sparse or non-fragmenting
++ * 
++ * @param cr The component record.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_sparse_id_record_write_end_multithreaded(
++    ecs_component_record_t *cr);
++
++/** Begin read lock on table column in multithreaded context. 
++ * 
++ * @param table The table.
++ * @param column_index The column index in the table.
++ * @param stage_id The stage id of the calling thread.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_table_column_read_begin_multithreaded(
++    ecs_table_t *table,
++    const int16_t column_index,
++    const int32_t stage_id);
++
++/** End read lock on table column in multithreaded context. 
++ * 
++ * @param table The table.
++ * @param column_index The column index in the table.
++ * @param stage_id The stage id of the calling thread.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_table_column_read_end_multithreaded(
++    ecs_table_t *table,
++    const int16_t column_index,
++    const int32_t stage_id);
++
++/** Begin write lock on table column in multithreaded context. 
++ * 
++ * @param table The table.
++ * @param column_index The column index in the table.
++ * @param stage_id The stage id of the calling thread.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_table_column_write_begin_multithreaded(
++    ecs_table_t *table,
++    const int16_t column_index,
++    const int32_t stage_id);
++
++/** End write lock on table column in multithreaded context.
++ * 
++ * @param table The table.
++ * @param column_index The column index in the table.
++ * @param stage_id The stage id of the calling thread.
++ * @return true if the mut alias was violated, false otherwise.
++*/
++FLECS_API
++FLECS_ALWAYS_INLINE bool flecs_table_column_write_end_multithreaded(
++    ecs_table_t *table,
++    const int16_t column_index,
++    const int32_t stage_id);
++
++#endif
++
+ #ifdef __cplusplus
+ }
+ #endif
+@@ -8012,6 +8273,8 @@
+  * @param entity The entity.
+  * @param component The component to get.
+  * @return The component pointer, NULL if the entity does not have the component.
++ * 
++ * @see ecs_get_id()
+  */
+ FLECS_API
+ FLECS_ALWAYS_INLINE void* ecs_get_mut_id(
+--- a/flecs_ecs_sys/src/flecs.c
++++ b/flecs_ecs_sys/src/flecs.c
+@@ -767,6 +767,16 @@
+ 
+     /* Refcount */
+     int32_t refcount;
++
++    /* Keep alive count. This count must be 0 when the component record is deleted. If
++     * it is not 0, an application attempted to delete an id that was still
++     * queried for. */
++    int32_t keep_alive;
++
++#ifdef FLECS_MUT_ALIAS_LOCKS
++    /* lock for when sparse components are read or written to */
++    int32_t sparse_lock;
++#endif
+ };
+ 
+ /* Iterator over all component records in the world */
+@@ -1094,6 +1104,10 @@
+                                       *  - count(T)..count(C): column -> type index
+                                       */
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++    int32_t *column_lock;            /* Lock columns for writing and reading */
++#endif
++
+     ecs_table__t *_;                 /* Infrequently accessed table metadata */
+ };
+ 
+@@ -1245,6 +1259,31 @@
+     const ecs_world_t *world,
+     const ecs_table_t *table);
+ 
++#ifndef FLECS_TABLE_COLUMN_LOCKS_H
++#define FLECS_TABLE_COLUMN_LOCKS_H
++
++#ifdef FLECS_MUT_ALIAS_LOCKS
++
++void flecs_table_init_column_locks(
++    ecs_world_t *world,
++    ecs_table_t *table,
++    int32_t stage_count);
++
++void flecs_table_resize_column_locks(
++    ecs_world_t *world,
++    ecs_table_t *table,
++    int32_t previous_stage_count,
++    int32_t new_stage_count);
++
++void flecs_tables_resize_column_locks(
++    ecs_world_t *world,
++    int32_t previous_stage_count,
++    int32_t new_stage_count);
++
++#endif
++
++#endif
++
+ #endif
+ 
+ #ifndef FLECS_SPARSE_STORAGE_H
+@@ -2937,7 +2976,8 @@
+     ecs_id_t id,
+     const void *old_ptr,
+     const void *new_ptr,
+-    const ecs_type_info_t *ti);
++    const ecs_type_info_t *ti,
++    ecs_table_t *prev_table);
+ 
+ /* Add action for sparse components. */
+ bool flecs_sparse_on_add(
+@@ -3266,6 +3306,31 @@
+ #ifndef FLECS_ENTITY_H
+ #define FLECS_ENTITY_H
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++    #define FLECS_LOCK_TARGET_INIT(cr_, table_, col_) \
++     .lock_target = (ecs_lock_target_t){ .cr = (cr_), .table = (table_), .column_index = (int16_t)(col_) },
++    
++    /* Construct ecs_get_ptr_t with lock target info */
++    #define ECS_GET_PTR(ptr_, cr_, table_, col_) \
++        (ecs_get_ptr_t){ \
++            .ptr = (ptr_), \
++            .lock_target = (ecs_lock_target_t){ .cr = (cr_), .table = (table_), .column_index = (int16_t)(col_) } \
++        }
++    
++    /* Construct null ecs_get_ptr_t */
++    #define ECS_GET_PTR_NULL (ecs_get_ptr_t){0}
++    
++    /* Extract the pointer from ecs_get_ptr_t */
++    #define ECS_GET_PTR_PTR(get_ptr_) ((get_ptr_).ptr)
++#else
++    #define FLECS_LOCK_TARGET_INIT(cr_, table_, col_) /* nothing */
++    
++    /* When FLECS_MUT_ALIAS_LOCKS is not defined, ecs_get_ptr_t is just void* */
++    #define ECS_GET_PTR(ptr_, cr_, table_, col_) ((ecs_get_ptr_t)(ptr_))
++    #define ECS_GET_PTR_NULL ((ecs_get_ptr_t)NULL)
++    #define ECS_GET_PTR_PTR(get_ptr_) (get_ptr_)
++#endif
++
+ #define ecs_get_low_id(table, r, id)\
+     ecs_assert(table->component_map != NULL, ECS_INTERNAL_ERROR, NULL);\
+     int16_t column_index = table->component_map[id];\
+@@ -3290,9 +3355,33 @@
+             flecs_errstr_1(ecs_get_path(world, entity)), \
+             flecs_id_invalid_reason(world, component))
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++#define ecs_record_get_low_id(tbl, r, id)\
++    ecs_assert(tbl->component_map != NULL, ECS_INTERNAL_ERROR, NULL);\
++    int16_t column_index = tbl->component_map[id];\
++    if (column_index > 0) {\
++        ecs_column_t *column = &tbl->data.columns[--column_index];\
++        return (ecs_get_ptr_t){\
++            .ptr = ECS_ELEM(column->data, column->ti->size, ECS_RECORD_TO_ROW(r->row)),\
++            .lock_target = (ecs_lock_target_t){ .cr = NULL, .table = (tbl), .column_index = column_index }\
++        };\
++    }
++#else
++#define ecs_record_get_low_id(tbl, r, id)\
++    ecs_assert(tbl->component_map != NULL, ECS_INTERNAL_ERROR, NULL);\
++    int16_t column_index = tbl->component_map[id];\
++    if (column_index > 0) {\
++        ecs_column_t *column = &tbl->data.columns[column_index - 1];\
++        return (ecs_get_ptr_t)ECS_ELEM(column->data, column->ti->size, \
++            ECS_RECORD_TO_ROW(r->row));\
++    }
++#endif
+ typedef struct {
+     const ecs_type_info_t *ti;
+     void *ptr;
++#ifdef FLECS_MUT_ALIAS_LOCKS
++    ecs_lock_target_t lock_target;
++#endif
+ } flecs_component_ptr_t;
+ 
+ flecs_component_ptr_t flecs_table_get_component(
+@@ -3359,8 +3448,8 @@
+     ecs_entity_t r,
+     const ecs_table_t *table);
+ 
+-/* Get component from base entity (follows IsA relationship). */
+-void* flecs_get_base_component(
++/* Get component from base entity (follows IsA relationship) */
++ecs_get_ptr_t flecs_get_base_component(
+     const ecs_world_t *world,
+     ecs_table_t *table,
+     ecs_id_t id,
+@@ -6251,7 +6348,8 @@
+                 }
+ 
+                 if (!base) {
+-                    base = flecs_get_base_component(world, table, id, cr, 0);
++                    base = ECS_GET_PTR_PTR(
++                        flecs_get_base_component(world, table, id, cr, 0));
+                 }
+             }
+ 
+@@ -6344,7 +6442,7 @@
+ 
+         if (ti->hooks.on_replace) {
+             flecs_invoke_replace_hook(
+-                world, r->table, entity, id, ptr.ptr, value, ti);
++                world, r->table, entity, id, ptr.ptr, value, ti, r->table);
+         }
+ 
+         if (copy) {
+@@ -6406,7 +6504,7 @@
+     ecs_iter_action_t on_replace = ptr.ti->hooks.on_replace;
+     if (on_replace) {
+         flecs_invoke_replace_hook(
+-            world, r->table, entity, id, ptr.ptr, value, ptr.ti);
++            world, r->table, entity, id, ptr.ptr, value, ptr.ti, r->table);
+     }
+ 
+     ecs_cmd_t *cmd = flecs_cmd_new(stage);
+@@ -6845,10 +6943,9 @@
+                     void *ptr = cmd->is._1.value;
+                     const ecs_type_info_t *ti = dst.ti;
+                     if (ti->hooks.on_replace) {
+-                        ecs_table_t *prev_table = r->table;
+                         flecs_commands_begin(world, world->stages[0]);
+-                        flecs_invoke_replace_hook(world, prev_table, entity,
+-                            cmd->id, dst.ptr, ptr, ti);
++                        flecs_invoke_replace_hook(world, r->table, entity,
++                            cmd->id, dst.ptr, ptr, ti, start_table);
+                         flecs_commands_end(world, world->stages[0]);
+                         if (!r->table) {
+                             /* Entity was deleted */
+@@ -7372,7 +7469,8 @@
+     ecs_id_t id,
+     const void *old_ptr,
+     const void *new_ptr,
+-    const ecs_type_info_t *ti)
++    const ecs_type_info_t *ti,
++    ecs_table_t *prev_table)
+ {
+ 
+     ecs_iter_t it = { .field_count = 2 };
+@@ -7401,6 +7499,8 @@
+     it.count = 1;
+     it.offset = 0; /* Don't set row because we don't want to offset ptrs */
+     it.flags = EcsIterIsValid;
++    it.other_table = prev_table;
++    it.set_fields = (1 << 2) - 1;
+ 
+     ECS_TABLE_LOCK(world, table);
+     ti->hooks.on_replace(&it);
+@@ -8368,7 +8468,8 @@
+     ecs_column_t *column = &table->data.columns[column_index];
+     return (flecs_component_ptr_t){
+         .ti = column->ti,
+-        .ptr = ECS_ELEM(column->data, column->ti->size, row)
++        .ptr = ECS_ELEM(column->data, column->ti->size, row),
++        FLECS_LOCK_TARGET_INIT(NULL, table, column_index)
+     };
+ }
+ 
+@@ -8409,7 +8510,8 @@
+         if (ptr || !(table->flags & EcsTableHasDerived)) {
+             return (flecs_component_ptr_t){
+                 .ti = cr->type_info,
+-                .ptr = ptr
++                .ptr = ptr,
++                FLECS_LOCK_TARGET_INIT(cr, NULL, -1)
+             };
+         }
+     }
+@@ -8429,7 +8531,8 @@
+             ecs_entity_t entity = ecs_table_entities(table)[row];
+             return (flecs_component_ptr_t){
+                 .ti = cr->type_info,
+-                .ptr = flecs_component_sparse_get(world, cr, table, entity)
++                .ptr = flecs_component_sparse_get(world, cr, table, entity),
++                FLECS_LOCK_TARGET_INIT(cr, NULL, -1)
+             };
+         }
+ 
+@@ -9163,15 +9266,12 @@
+     const void *src_ptr,
+     const ecs_type_info_t *ti)
+ {
++    (void)entity;
+     ecs_assert(dst_ptr != NULL, ECS_INTERNAL_ERROR, NULL);
+     ecs_assert(src_ptr != NULL, ECS_INTERNAL_ERROR, NULL);
+     (void)size;
+ 
+-    if (ti->hooks.on_replace) {
+-        flecs_invoke_replace_hook(
+-            world, r->table, entity, component, dst_ptr, src_ptr, ti);
+-    }
+-
++    /* on_replace is invoked by the caller, which knows the previous table. */
+     ECS_TABLE_LOCK(world, r->table);
+     flecs_type_info_copy(dst_ptr, src_ptr, 1, ti);
+     ECS_TABLE_UNLOCK(world, r->table);
+@@ -9922,7 +10022,7 @@
+ {
+     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+     flecs_assert_entity_valid(world, entity, "get");
+-    ecs_check(ecs_id_is_valid(world, component) || ecs_id_is_wildcard(component), 
++    ecs_check(ecs_id_is_valid(world, component) || ecs_id_is_wildcard(component),
+         ECS_INVALID_PARAMETER, NULL);
+ 
+     world = ecs_get_world(world);
+@@ -9954,7 +10054,8 @@
+ 
+     const ecs_table_record_t *tr = flecs_component_get_table(cr, table);
+     if (!tr) {
+-        return flecs_get_base_component(world, table, component, cr, 0);
++        return ECS_GET_PTR_PTR(
++            flecs_get_base_component(world, table, component, cr, 0));
+     } else {
+         if ((tr->column == -1) || (cr->flags & EcsIdSparse)) {
+             const ecs_table_record_t *derived_tr = flecs_get_derived_record(
+@@ -9979,6 +10080,73 @@
+     return NULL;
+ }
+ 
++ecs_get_ptr_t flecs_record_get_id(
++    const ecs_world_t *world,
++    ecs_entity_t entity,
++    const ecs_record_t *r,
++    ecs_id_t component)
++{
++    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
++    flecs_poly_assert(world, ecs_world_t);
++    flecs_assert_entity_valid(world, entity, "get");
++    ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
++    ecs_check(ecs_id_is_valid(world, component) || ecs_id_is_wildcard(component),
++        ECS_INVALID_PARAMETER, NULL);
++
++    ecs_table_t *table = r->table;
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++
++    if (component < FLECS_HI_COMPONENT_ID) {
++        if (!world->non_trivial_lookup[component]) {
++            ecs_record_get_low_id(table, r, component);
++            return ECS_GET_PTR_NULL;
++        }
++    }
++
++    ecs_component_record_t *cr = flecs_components_get(world, component);
++    if (!cr) {
++        return ECS_GET_PTR_NULL;
++    }
++
++    if (cr->flags & EcsIdDontFragment) {
++        void *ptr = flecs_component_sparse_get(world, cr, table, entity);
++        if (ptr) {
++            return ECS_GET_PTR(ptr, cr, NULL, -1);
++        }
++    }
++
++    const ecs_table_record_t *tr = flecs_component_get_table(cr, table);
++    if (!tr) {
++        return flecs_get_base_component(world, table, component, cr, 0);
++    } else {
++        if ((tr->column == -1) || (cr->flags & EcsIdSparse)) {
++            const ecs_table_record_t *derived_tr = flecs_get_derived_record(
++                world, table, tr, &cr);
++            if (derived_tr) {
++                tr = derived_tr;
++            }
++        }
++
++        if (cr->flags & EcsIdSparse) {
++            return ECS_GET_PTR(
++                flecs_component_sparse_get(world, cr, table, entity),
++                cr, NULL, -1);
++        }
++
++        ecs_check(tr->column != -1, ECS_INVALID_PARAMETER,
++            "component '%s' passed to get() is a tag/zero sized",
++                flecs_errstr(ecs_id_str(world, component)));
++    }
++
++    int32_t row = ECS_RECORD_TO_ROW(r->row);
++    int32_t column_index = tr->column;
++    return ECS_GET_PTR(
++        flecs_table_get_component(table, column_index, row).ptr,
++        NULL, table, column_index);
++error:
++    return ECS_GET_PTR_NULL;
++}
++
+ #ifdef FLECS_DEBUG
+ static bool flecs_component_has_on_replace(
+     const ecs_world_t *world,
+@@ -9986,7 +10155,7 @@
+     const char *funcname)
+ {
+     const ecs_type_info_t *ti = ecs_get_type_info(world, component);
+-    ecs_check(ti != NULL, ECS_INVALID_PARAMETER, 
++    ecs_check(ti != NULL, ECS_INVALID_PARAMETER,
+         "invalid component '%s' for %s(): component cannot be a tag/zero sized",
+             flecs_errstr(ecs_id_str(world, component)), funcname);
+     return ti->hooks.on_replace != NULL;
+@@ -10003,7 +10172,7 @@
+     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+     flecs_assert_entity_valid(world, entity, "get_mut");
+     flecs_assert_component_valid(world, entity, component, "get_mut");
+-    ecs_dbg_assert(!flecs_component_has_on_replace(world, component, "get_mut"), 
++    ecs_dbg_assert(!flecs_component_has_on_replace(world, component, "get_mut"),
+         ECS_INVALID_PARAMETER,
+         "cannot call get_mut() for component '%s' which has an on_replace hook "
+         "(use set()/assign())",
+@@ -10030,6 +10199,45 @@
+     return NULL;
+ }
+ 
++ecs_get_ptr_t flecs_record_get_mut_id(
++    const ecs_world_t *world,
++    const ecs_record_t *r,
++    ecs_id_t component)
++{
++    ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
++    flecs_poly_assert(world, ecs_world_t);
++    ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
++    ecs_check(ecs_id_is_valid(world, component), ECS_INVALID_PARAMETER, NULL);
++    ecs_dbg_assert(!flecs_component_has_on_replace(world, component, "get_mut"),
++        ECS_INVALID_PARAMETER,
++        "cannot call get_mut() for component '%s' which has an on_replace hook "
++        "(use set()/assign())",
++            flecs_errstr(ecs_id_str(world, component)));
++
++    flecs_check_exclusive_world_access_write(world);
++
++    if (component < FLECS_HI_COMPONENT_ID) {
++        if (!world->non_trivial_lookup[component]) {
++            ecs_record_get_low_id(r->table, r, component);
++            return ECS_GET_PTR_NULL;
++        }
++    }
++
++    ecs_component_record_t *cr = flecs_components_get(world, component);
++    int32_t row = ECS_RECORD_TO_ROW(r->row);
++    flecs_component_ptr_t component_ptr = flecs_get_component_ptr(world, r->table, row, cr);
++#ifdef FLECS_MUT_ALIAS_LOCKS
++    return (ecs_get_ptr_t) {
++        .ptr = component_ptr.ptr,
++        .lock_target = component_ptr.lock_target
++    };
++#else
++    return (ecs_get_ptr_t)component_ptr.ptr;
++#endif
++error:
++    return ECS_GET_PTR_NULL;
++}
++
+ void* ecs_get_sparse_id(
+     const ecs_world_t *world,
+     ecs_entity_t entity,
+@@ -10285,6 +10494,7 @@
+     flecs_check_exclusive_world_access_write(world);
+ 
+     ecs_record_t *r = flecs_entities_get(world, entity);
++    ecs_table_t *prev_table = r->table;
+     flecs_component_ptr_t dst = flecs_ensure(
+         world, entity, component, r, flecs_uto(int32_t, size));
+     ecs_check(dst.ptr != NULL, ECS_INVALID_PARAMETER, NULL);
+@@ -10294,7 +10504,7 @@
+ 
+     if (ti->hooks.on_replace) {
+         flecs_invoke_replace_hook(
+-            world, r->table, entity, component, dst.ptr, ptr, ti);
++            world, r->table, entity, component, dst.ptr, ptr, ti, prev_table);
+     }
+ 
+     ECS_TABLE_LOCK(world, r->table);
+@@ -10358,6 +10568,7 @@
+     }
+ 
+     ecs_record_t *r = flecs_entities_get(world, entity);
++    ecs_table_t *prev_table = r->table;
+     flecs_component_ptr_t dst = flecs_ensure(world, entity, component, r, 
+         flecs_uto(int32_t, size));
+     ecs_check(dst.ptr != NULL, ECS_INVALID_PARAMETER, NULL);
+@@ -10369,6 +10580,11 @@
+         }
+     }
+ 
++    if (dst.ti->hooks.on_replace) {
++        flecs_invoke_replace_hook(
++            world, r->table, entity, component, dst.ptr, ptr, dst.ti, prev_table);
++    }
++
+     flecs_copy_id(world, entity, r, component, size, dst.ptr, ptr, dst.ti);
+ 
+ done:
+@@ -10570,8 +10786,8 @@
+             if (flecs_component_sparse_has(cr, entity)) {
+                 return true;
+             } else {
+-                return flecs_get_base_component(
+-                    world, table, component, cr, 0) != NULL;
++                return ECS_GET_PTR_PTR(flecs_get_base_component(
++                    world, table, component, cr, 0)) != NULL;
+             }
+         }
+ 
+@@ -20100,6 +20316,9 @@
+     ecs_assert(stage_count >= 1 || (world->flags & EcsWorldFini), 
+         ECS_INTERNAL_ERROR, NULL);
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++    flecs_tables_resize_column_locks(world,world->stage_count,stage_count);
++#endif
+     const ecs_entity_t *lookup_path = NULL;
+     if (world->stage_count >= 1) {
+         lookup_path = world->stages[0]->lookup_path;
+@@ -24910,9 +25129,10 @@
+     }
+ 
+     ecs_record_t *r = flecs_entities_get(world, entity);
+-    flecs_component_ptr_t dst = flecs_ensure(world, entity, id, r, 
++    ecs_table_t *prev_table = r->table;
++    flecs_component_ptr_t dst = flecs_ensure(world, entity, id, r,
+         flecs_uto(int32_t, size));
+-    
++
+     result.ptr = dst.ptr;
+     result.world = world;
+     result.stage = stage;
+@@ -24929,7 +25149,7 @@
+ 
+     if (dst.ti->hooks.on_replace) {
+         flecs_invoke_replace_hook(
+-            world, r->table, entity, id, dst.ptr, new_ptr, dst.ti);
++            world, r->table, entity, id, dst.ptr, new_ptr, dst.ti, prev_table);
+     }
+ 
+ done:    
+@@ -24962,12 +25182,13 @@
+     }
+ 
+     ecs_record_t *r = flecs_entities_get(world, entity);
+-    flecs_component_ptr_t dst = flecs_get_mut(world, entity, id, r, 
++    ecs_table_t *prev_table = r->table;
++    flecs_component_ptr_t dst = flecs_get_mut(world, entity, id, r,
+         flecs_uto(int32_t, size));
+ 
+-    ecs_assert(dst.ptr != NULL, ECS_INVALID_OPERATION, 
++    ecs_assert(dst.ptr != NULL, ECS_INVALID_OPERATION,
+         "entity does not have component, use set() instead");
+-        
++
+     result.ptr = dst.ptr;
+     result.world = world;
+     result.stage = stage;
+@@ -24984,7 +25205,7 @@
+ 
+     if (dst.ti->hooks.on_replace) {
+         flecs_invoke_replace_hook(
+-            world, r->table, entity, id, dst.ptr, new_ptr, dst.ti);
++            world, r->table, entity, id, dst.ptr, new_ptr, dst.ti, prev_table);
+     }
+ 
+ done:
+@@ -40761,6 +40982,66 @@
+     return;
+ }
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++
++bool flecs_sparse_id_record_read_begin(
++    ecs_component_record_t *cr)
++{
++    ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ++cr->sparse_lock <= 0;
++}
++
++bool flecs_sparse_id_record_read_begin_multithreaded(
++    ecs_component_record_t *cr)
++{
++    ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ecs_os_ainc(&cr->sparse_lock) <= 0;
++}
++
++bool flecs_sparse_id_record_read_end(
++    ecs_component_record_t *cr)
++{
++    ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
++    return --cr->sparse_lock < 0;
++}
++
++bool flecs_sparse_id_record_read_end_multithreaded(
++    ecs_component_record_t *cr)
++{
++    ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ecs_os_adec(&cr->sparse_lock) < 0;
++}
++
++bool flecs_sparse_id_record_write_begin(
++    ecs_component_record_t *cr)
++{
++    ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
++    return --cr->sparse_lock != -1;
++}
++
++bool flecs_sparse_id_record_write_begin_multithreaded(
++    ecs_component_record_t *cr)
++{
++    ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ecs_os_adec(&cr->sparse_lock) != -1;
++}
++
++bool flecs_sparse_id_record_write_end(
++    ecs_component_record_t *cr)
++{
++    ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ++cr->sparse_lock != 0;
++}
++
++bool flecs_sparse_id_record_write_end_multithreaded(
++    ecs_component_record_t *cr)
++{
++    ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ecs_os_ainc(&cr->sparse_lock) != 0;
++}
++
++#endif
++
+ bool flecs_component_sparse_has(
+     ecs_component_record_t *cr,
+     ecs_entity_t entity)
+@@ -41471,6 +41752,10 @@
+ {
+     flecs_table_init_columns(world, table, table->column_count);
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++    flecs_table_init_column_locks(world, table,ecs_get_stage_count(world));
++#endif
++
+     ecs_table__t *meta = table->_;
+     int32_t i, bs_count = meta->bs_count;
+ 
+@@ -42425,6 +42718,14 @@
+ 
+             flecs_wfree_n(world, ecs_column_t, table->column_count, columns);
+             table->data.columns = NULL;
++
++        #ifdef FLECS_MUT_ALIAS_LOCKS
++            if(table->column_lock)
++            {
++                flecs_wfree_n(world, int32_t, ecs_get_stage_count(world) * column_count, table->column_lock);
++                table->column_lock = NULL;
++            }
++        #endif
+         }
+     }
+ 
+@@ -44263,6 +44556,204 @@
+     return NULL;
+ }
+ 
++#ifdef FLECS_MUT_ALIAS_LOCKS
++
++void flecs_table_init_column_locks(
++    ecs_world_t *world,
++    ecs_table_t *table,
++    int32_t stage_count)
++{
++    flecs_poly_assert(world, ecs_world_t);
++    ecs_assert(stage_count > 0, ECS_INTERNAL_ERROR, NULL);
++
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    if (!table->column_lock) {
++        int32_t column_count = table->column_count;
++
++        if (column_count == 0) {
++            /* tags don't need column locks nor (new) column-less tables */
++            return;
++        }
++
++        table->column_lock = flecs_alloc_n(&world->allocator,
++              int32_t, column_count * stage_count);
++        ecs_assert(
++            (column_count != 0 && table->column_lock != NULL) ||
++            (column_count == 0 && table->column_lock == NULL)
++            , ECS_INTERNAL_ERROR, NULL);
++        for (int i = 0; i < column_count * stage_count; i ++) {
++            table->column_lock[i] = 0;
++        }
++    }
++}
++
++#ifdef FLECS_DEBUG
++static
++bool flecs_table_column_locks_are_zero(
++    ecs_table_t *table,
++    int32_t column_count,
++    int32_t stage_count)
++{
++    for (int i = 0; i < column_count * stage_count; i ++) {
++        if (table->column_lock[i] != 0) {
++            return false;
++        }
++    }
++    return true;
++}
++#endif
++
++void flecs_table_resize_column_locks(
++    ecs_world_t *world,
++    ecs_table_t *table,
++    int32_t previous_stage_count,
++    int32_t new_stage_count)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(previous_stage_count > 0, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(new_stage_count > 0, ECS_INTERNAL_ERROR, NULL);
++
++    if (table->column_lock) {
++        int32_t column_count = table->column_count;
++        /* if column_lock is not null, column count should be higher than 0 */
++        ecs_assert(column_count > 0, ECS_INTERNAL_ERROR, NULL);
++
++        /* assert no locks are held before resizing */
++        ecs_dbg_assert(
++            flecs_table_column_locks_are_zero(table, column_count,
++                previous_stage_count), ECS_INTERNAL_ERROR,
++            "cannot resize column locks while locks are held");
++
++        table->column_lock = flecs_realloc_n(&world->allocator,
++            int32_t, column_count * new_stage_count, column_count * previous_stage_count, table->column_lock);
++        ecs_assert(
++            ((column_count != 0 && new_stage_count != 0) && table->column_lock != NULL) ||
++            ((column_count == 0 || new_stage_count == 0) && table->column_lock == NULL)
++            , ECS_INTERNAL_ERROR, NULL);
++        for (int i = 0; i < column_count * new_stage_count; i ++) {
++            table->column_lock[i] = 0;
++        }
++
++    } else if (table->column_count > 0 && new_stage_count > 0) {
++        flecs_table_init_column_locks(world, table, new_stage_count);
++    }
++}
++
++/* resize column locks for all tables. */
++void flecs_tables_resize_column_locks(
++    ecs_world_t *world,
++    int32_t previous_stage_count,
++    int32_t new_stage_count)
++{
++    flecs_poly_assert(world, ecs_world_t);
++    /* no need to resize when world not initialized yet or same stage count */
++    if (world->flags & EcsWorldInit || previous_stage_count == new_stage_count) {
++        return;
++    }
++
++    if (!(world->flags & EcsWorldFini)) {
++        int32_t i, count = flecs_sparse_count(&world->store.tables);
++        for (i = 1; i < count; i ++) {
++            ecs_table_t *table = flecs_sparse_get_dense_t(&world->store.tables,
++                ecs_table_t, i);
++            flecs_table_resize_column_locks(world, table, previous_stage_count, new_stage_count);
++        }
++    /* At world fini, free the table locks instead of resizing. The world
++     * returns to single threaded mode and sets the stage — that is where
++     * tables get cleaned up. When stage count is set to 0 at the end of
++     * fini, cleanup has already happened. */
++    } else if (new_stage_count != 0) {
++        int32_t i, count = flecs_sparse_count(&world->store.tables);
++        for (i = 1; i < count; i ++) {
++            ecs_table_t *table = flecs_sparse_get_dense_t(&world->store.tables,
++                ecs_table_t, i);
++
++            if (table->column_lock) {
++                flecs_wfree_n(world, int32_t, previous_stage_count * table->column_count, table->column_lock);
++                table->column_lock = NULL;
++            }
++        }
++    }
++}
++
++bool flecs_table_column_read_begin(
++    ecs_table_t *table,
++    const int16_t column_index)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(table->column_lock != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ++table->column_lock[column_index] <= 0;
++}
++
++bool flecs_table_column_read_begin_multithreaded(
++    ecs_table_t *table,
++    const int16_t column_index,
++    const int32_t stage_id)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(table->column_lock != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ecs_os_ainc(&table->column_lock[column_index + (stage_id * table->column_count)]) <= 0;
++}
++
++bool flecs_table_column_read_end(
++    ecs_table_t *table,
++    const int16_t column_index)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(table->column_lock != NULL, ECS_INTERNAL_ERROR, NULL);
++    return --table->column_lock[column_index] < 0;
++}
++
++bool flecs_table_column_read_end_multithreaded(
++    ecs_table_t *table,
++    const int16_t column_index,
++    const int32_t stage_id)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(table->column_lock != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ecs_os_adec(&table->column_lock[column_index + (stage_id * table->column_count)]) < 0;
++}
++
++bool flecs_table_column_write_begin(
++    ecs_table_t *table,
++    const int16_t column_index)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(table->column_lock != NULL, ECS_INTERNAL_ERROR, NULL);
++    return --table->column_lock[column_index] != -1;
++}
++
++bool flecs_table_column_write_begin_multithreaded(
++    ecs_table_t *table,
++    const int16_t column_index,
++    const int32_t stage_id)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(table->column_lock != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ecs_os_adec(&table->column_lock[column_index + (stage_id * table->column_count)]) != -1;
++}
++
++bool flecs_table_column_write_end(
++    ecs_table_t *table,
++    const int16_t column_index)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(table->column_lock != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ++table->column_lock[column_index] != 0;
++}
++
++bool flecs_table_column_write_end_multithreaded(
++    ecs_table_t *table,
++    const int16_t column_index,
++    const int32_t stage_id)
++{
++    ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
++    ecs_assert(table->column_lock != NULL, ECS_INTERNAL_ERROR, NULL);
++    return ecs_os_ainc(&table->column_lock[column_index + (stage_id * table->column_count)]) != 0;
++}
++
++#endif
++
+ ecs_type_t flecs_type_copy(
+     ecs_world_t *world,
+     const ecs_type_t *src);
+@@ -65013,7 +65504,7 @@
+     return;
+ }
+ 
+-void* flecs_get_base_component(
++ecs_get_ptr_t flecs_get_base_component(
+     const ecs_world_t *world,
+     ecs_table_t *table,
+     ecs_id_t component,
+@@ -65023,22 +65514,18 @@
+     ecs_check(recur_depth < ECS_MAX_RECURSION, ECS_INVALID_OPERATION,
+         "cycle detected in IsA relationship");
+ 
+-    /* Table (and thus entity) does not have component, look for base */
+     if (!(table->flags & EcsTableHasIsA)) {
+-        return NULL;
++        return ECS_GET_PTR_NULL;
+     }
+ 
+     if (!(cr->flags & EcsIdOnInstantiateInherit)) {
+-        return NULL;
++        return ECS_GET_PTR_NULL;
+     }
+ 
+-    /* Exclude Name */
+     if (component == ecs_pair(ecs_id(EcsIdentifier), EcsName)) {
+-        return NULL;
++        return ECS_GET_PTR_NULL;
+     }
+ 
+-    /* Table should always be in the table index for (IsA, *), otherwise the
+-     * HasBase flag should not have been set */
+     const ecs_table_record_t *tr_isa = flecs_component_get_table(
+         world->cr_isa_wildcard, table);
+     ecs_check(tr_isa != NULL, ECS_INTERNAL_ERROR, NULL);
+@@ -65046,7 +65533,7 @@
+     ecs_type_t type = table->type;
+     ecs_id_t *ids = type.array;
+     int32_t i = tr_isa->index, end = tr_isa->count + tr_isa->index;
+-    void *ptr = NULL;
++    ecs_get_ptr_t ptr = ECS_GET_PTR_NULL;
+ 
+     do {
+         ecs_id_t pair = ids[i ++];
+@@ -65061,31 +65548,40 @@
+         const ecs_table_record_t *tr = flecs_component_get_table(cr, table);
+         if (!tr) {
+             if (cr->flags & EcsIdDontFragment) {
+-                ptr = flecs_component_sparse_get(world, cr, table, base);
++                void *sparse_ptr = flecs_component_sparse_get(
++                    world, cr, table, base);
++                if (sparse_ptr) {
++                    ptr = ECS_GET_PTR(sparse_ptr, cr, NULL, -1);
++                }
+             }
+ 
+-            if (!ptr) {
+-                ptr = flecs_get_base_component(world, table, component, cr, 
+-                    recur_depth + 1);
++            if (!ECS_GET_PTR_PTR(ptr)) {
++                ptr = flecs_get_base_component(world, table, component,
++                    cr, recur_depth + 1);
+             }
+         } else {
+             if (cr->flags & EcsIdSparse) {
+-                return flecs_component_sparse_get(world, cr, table, base);
++                return ECS_GET_PTR(
++                    flecs_component_sparse_get(world, cr, table, base),
++                    cr, NULL, -1);
+             } else if (tr->column != -1) {
+                 int32_t row = ECS_RECORD_TO_ROW(r->row);
+-                return flecs_table_get_component(table, tr->column, row).ptr;
++                int16_t column = tr->column;
++                return ECS_GET_PTR(
++                    flecs_table_get_component(table, column, row).ptr,
++                    NULL, table, column);
+             }
+         }
+-    } while (!ptr && (i < end));
++    } while (!ECS_GET_PTR_PTR(ptr) && (i < end));
+ 
+     return ptr;
+ error:
+-    return NULL;
++    return ECS_GET_PTR_NULL;
+ }
+ 
+ #else
+ 
+-void* flecs_get_base_component(
++ecs_get_ptr_t flecs_get_base_component(
+     const ecs_world_t *world,
+     ecs_table_t *table,
+     ecs_id_t component,
+@@ -65097,7 +65593,7 @@
+     (void)component;
+     (void)cr;
+     (void)recur_depth;
+-    return NULL;
++    return ECS_GET_PTR_NULL;
+ }
+ 
+ void flecs_instantiate(

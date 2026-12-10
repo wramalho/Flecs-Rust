@@ -71,6 +71,14 @@ jobs:
       - name: check for drift
         run: git diff --exit-code flecs_ecs_sys/src/bindings.rs flecs_ecs_sys/src/bindings_release.rs
 
+  flecs-patches:
+    runs-on: ubuntu-latest
+    name: flecs.{c,h} == pinned Flecs release + patch series
+    steps:
+      - uses: actions/checkout@v6
+      - name: check
+        run: scripts/update-flecs.sh --check
+
   hack-each-feature:
     runs-on: ubuntu-latest
     name: cargo make hack-each-feature
