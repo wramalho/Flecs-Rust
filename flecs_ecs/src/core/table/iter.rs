@@ -471,7 +471,6 @@ where
         self.iter.term_index
     }
 
-
     #[inline(always)]
     #[allow(clippy::extra_unused_type_parameters)] //release build clippy warning
     fn field_safety_checks<
@@ -2383,7 +2382,9 @@ where
             );
             let target = EntityView::new_from(
                 self.world(),
-                ecs_second(id, unsafe { WorldRef::from_ptr(sys::iter_world(&self.iter)) }),
+                ecs_second(id, unsafe {
+                    WorldRef::from_ptr(sys::iter_world(&self.iter))
+                }),
             );
             func(target);
             i += 1;

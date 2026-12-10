@@ -3276,9 +3276,7 @@ fn prefab_hierarchy_w_types() {
     let world = World::new();
 
     let turret = world.prefab_type::<Turret>();
-    let turret_base = world
-        .prefab_type::<Base>()
-        .child_of(Turret::id());
+    let turret_base = world.prefab_type::<Base>().child_of(Turret::id());
 
     assert!(turret.is_valid());
     assert!(turret_base.is_valid());
@@ -3292,12 +3290,8 @@ fn prefab_hierarchy_w_types() {
 
     let railgun = world.prefab_type::<Railgun>().is_a(Turret::id());
     let railgun_base = railgun.lookup_recursive("Base");
-    let railgun_head = world
-        .prefab_type::<Head>()
-        .child_of(Railgun::id());
-    let railgun_beam = world
-        .prefab_type::<Beam>()
-        .child_of(Railgun::id());
+    let railgun_head = world.prefab_type::<Head>().child_of(Railgun::id());
+    let railgun_beam = world.prefab_type::<Beam>().child_of(Railgun::id());
 
     assert!(railgun.is_valid());
     assert!(railgun_base.is_valid());
@@ -3322,9 +3316,7 @@ fn prefab_hierarchy_w_root_types() {
     let world = World::new();
 
     let turret = world.prefab_type::<Turret>();
-    let turret_base = world
-        .prefab_type::<Base>()
-        .child_of(Turret::id());
+    let turret_base = world.prefab_type::<Base>().child_of(Turret::id());
 
     assert!(turret.is_valid());
     assert!(turret_base.is_valid());

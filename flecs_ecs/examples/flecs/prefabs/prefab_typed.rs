@@ -34,12 +34,18 @@ fn main() {
     // storage, so `inst.target(Child)` finds the instance's copy (a slot).
     let turret = world.prefab_type::<Turret>();
 
-    world.prefab_type::<Base>().set(flecs::Parent { value: *turret.id() });
+    world.prefab_type::<Base>().set(flecs::Parent {
+        value: *turret.id(),
+    });
 
-    world.prefab_type::<Head>().set(flecs::Parent { value: *turret.id() });
+    world.prefab_type::<Head>().set(flecs::Parent {
+        value: *turret.id(),
+    });
 
     let railgun = world.prefab_type::<Railgun>().is_a(Turret);
-    world.prefab_type::<Beam>().set(flecs::Parent { value: *railgun.id() });
+    world.prefab_type::<Beam>().set(flecs::Parent {
+        value: *railgun.id(),
+    });
 
     // Create prefab instance.
     let inst = world.entity_named("my_railgun").is_a(Railgun);
