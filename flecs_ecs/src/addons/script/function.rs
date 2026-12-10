@@ -15,8 +15,8 @@ use alloc::boxed::Box;
 use alloc::format;
 
 /// Parameter names assigned to the arguments of a function registered through
-/// [`World::script_function`].
-const PARAM_NAMES: [&core::ffi::CStr; 4] = [c"a0", c"a1", c"a2", c"a3"];
+/// [`World::script_function`] or [`World::script_async_function`].
+pub(crate) const PARAM_NAMES: [&core::ffi::CStr; 4] = [c"a0", c"a1", c"a2", c"a3"];
 
 mod private {
     /// Seals [`ScriptValue`] so it can only be implemented for the primitive
@@ -274,15 +274,21 @@ where
 /// Logs a script-function error through the Flecs log at error level, matching
 /// the C `ecs_err` macro.
 fn report_error(err: ScriptFunctionError) {
-    let msg: alloc::string::String = match err {
+    let msg = error_message(err);
+    log_error(&msg);
+}
+
+/// Returns the human-readable message for a script-function argument error,
+/// matching what [`report_error`] logs.
+pub(crate) fn error_message(err: ScriptFunctionError) -> alloc::string::String {
+    match err {
         ScriptFunctionError::ArgCount => {
             "script function called with the wrong number of arguments".into()
         }
         ScriptFunctionError::ArgType { index } => {
             format!("script function argument {index} has an unexpected type")
         }
-    };
-    log_error(&msg);
+    }
 }
 
 /// Logs that a script function panicked, matching the C `ecs_err` macro.
@@ -309,7 +315,7 @@ fn log_error(msg: &str) {
 
 /// A zeroed script-function parameter; Flecs stops reading `desc.params` at the
 /// first entry whose `name` is null.
-const fn null_param() -> sys::ecs_script_parameter_t {
+pub(crate) const fn null_param() -> sys::ecs_script_parameter_t {
     sys::ecs_script_parameter_t {
         name: core::ptr::null(),
         type_: 0,

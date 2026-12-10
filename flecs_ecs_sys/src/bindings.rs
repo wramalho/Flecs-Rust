@@ -10279,6 +10279,10 @@ unsafe extern "C-unwind" {
 unsafe extern "C-unwind" {
     pub fn ecs_rust_sizeof_ecs_stack_cursor_t() -> usize;
 }
+unsafe extern "C-unwind" {
+    #[doc = "Number of scheduled async block tasks. Lets the Rust ProgressTasks system skip\n the process-wide script lock in worlds that have none."]
+    pub fn ecs_rust_script_async_task_count(world: *const ecs_world_t) -> i32;
+}
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct ecs_event_id_record_t {

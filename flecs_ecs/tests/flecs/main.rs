@@ -50,6 +50,8 @@ mod refs_test;
 mod rust_trait_test;
 #[cfg(feature = "flecs_safety_locks")]
 mod safety;
+#[cfg(feature = "flecs_script_async")]
+mod script_async_test;
 mod script_function_test;
 mod singleton_test;
 mod soundness_test;

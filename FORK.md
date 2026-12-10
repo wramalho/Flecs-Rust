@@ -30,10 +30,16 @@ Flecs $(cat flecs_ecs_sys/patches/FLECS_VERSION)  (distr/flecs.{c,h})
 - **0002**: this fork's changes, each marked `[flecs-rust]`:
   - table lock checks (`flecs_check_unlocked`, `ECS_TABLE_LOCK`) in all builds;
   - modifying the world while it is readonly (in a system) aborts in all builds;
-  - `flecs_record_get_id` / `flecs_record_get_mut_id` accept a stage.
+  - `flecs_record_get_id` / `flecs_record_get_mut_id` accept a stage;
+  - script futures copy their type info, so resolving or releasing one from another
+    thread never reads the world (upstream documents both as threadsafe, but reads
+    the world, also after it was freed);
+  - a suspended script task keeps the type info of its variables alive, and fails
+    instead of resuming when such a type or an entity it is in was deleted.
 
 `flecs_rust.{c,h}` (binding shims, not part of Flecs) are edited directly:
-`ecs_record_find`, `flecs_components_get_any`, `iter_world`.
+`ecs_record_find`, `flecs_components_get_any`, `iter_world`,
+`ecs_rust_script_async_task_count`.
 
 ## Rust API: the stage model
 
@@ -54,6 +60,17 @@ Flecs $(cat flecs_ecs_sys/patches/FLECS_VERSION)  (distr/flecs.{c,h})
   (`StorageLock`). A structural change to a locked table through a captured
   world handle is a `LOCKED_STORAGE` abort instead of a dangling reference;
   route it through the stage instead.
+
+## Script functions
+
+- `world.script_function(name, |(a, b): (f64, f64)| a + b)`: typed functions for scripts.
+- `world.script_async_function(name, |(x,): (f64,), promise: ScriptPromise<f64>| …)`:
+  functions scripts `await`. The promise is `Send` and may outlive the world; dropping
+  it unresolved rejects it, so the awaiting task fails instead of hanging.
+- `script.task(entity)` runs a parsed script that uses `await`; `async { … }` blocks are
+  resumed by `world.progress()`, or by `world.progress_script_tasks()` without a pipeline.
+- A panic in either kind of function is re-raised to the Rust caller after Flecs has
+  cleaned up.
 
 Other 4.2 changes, following upstream:
 

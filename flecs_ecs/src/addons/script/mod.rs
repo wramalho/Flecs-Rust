@@ -55,10 +55,18 @@ mod script_entity_view;
 mod unmanaged_script;
 mod world;
 
+#[cfg(feature = "flecs_script_async")]
+mod async_fn;
+
 pub use function::*;
 pub use script_builder::*;
 pub use script_entity_view::*;
 pub use unmanaged_script::*;
+
+#[cfg(all(feature = "flecs_script_async", feature = "flecs_pipeline"))]
+pub(crate) use async_fn::install_progress_tasks_system;
+#[cfg(feature = "flecs_script_async")]
+pub use async_fn::*;
 
 #[cfg(feature = "std")]
 extern crate std;
