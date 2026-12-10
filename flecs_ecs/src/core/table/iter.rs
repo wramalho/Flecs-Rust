@@ -228,6 +228,20 @@ where
         self.iter.delta_system_time
     }
 
+    /// Return the offset of the current table batch relative to the start of
+    /// the iteration.
+    ///
+    /// This is the number of entities returned by earlier [`TableIter::next()`]
+    /// calls of this iteration. It is useful for writing the entities of all
+    /// iterated tables into one contiguous output buffer.
+    ///
+    /// # See also
+    ///
+    /// * [`TableIter::count()`]
+    pub fn frame_offset(&self) -> usize {
+        self.iter.frame_offset as usize
+    }
+
     /// Return the table stored in the iterator as an `Archetype` object
     pub fn archetype(&self) -> Option<Archetype<'a>> {
         self.table().map(|t| t.archetype())
