@@ -372,6 +372,35 @@ fn meta_bitmask() {
 }
 
 #[test]
+fn meta_constant_to_entity_enum() {
+    let world = World::new();
+
+    let color = world.component_untyped_named("Color");
+    color
+        .constant("Red", 0i32)
+        .constant("Green", 1i32)
+        .constant("Blue", 2i32);
+
+    let green = world.constant_to_entity(color.id(), 1).unwrap();
+    assert_eq!(green.name(), "Green");
+
+    assert!(world.constant_to_entity(color.id(), 7).is_none());
+}
+
+#[test]
+fn meta_constant_to_entity_bitmask() {
+    let world = World::new();
+
+    let flags = world.component_untyped_named("Flags");
+    flags.bit("A", 0x1u32).bit("B", 0x2u32).bit("C", 0x4u32);
+
+    let b = world.constant_to_entity(flags.id(), 0x2).unwrap();
+    assert_eq!(b.name(), "B");
+
+    assert!(world.constant_to_entity(flags.id(), 0x8).is_none());
+}
+
+#[test]
 fn meta_custom_i32_to_json() {
     let world = World::new();
 
