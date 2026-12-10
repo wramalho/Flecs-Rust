@@ -1508,6 +1508,42 @@ fn reset_set_rest_after_reset() {
 }
 
 #[test]
+#[cfg(feature = "flecs_rest")]
+fn rest_component_layout_matches_c() {
+    use core::mem::{align_of, size_of};
+
+    let world = World::new();
+
+    assert_eq!(
+        size_of::<flecs::rest::Rest>(),
+        size_of::<flecs_ecs::sys::EcsRest>(),
+        "flecs::rest::Rest is not the same size as the C EcsRest component"
+    );
+    assert_eq!(
+        align_of::<flecs::rest::Rest>(),
+        align_of::<flecs_ecs::sys::EcsRest>(),
+        "flecs::rest::Rest is not aligned like the C EcsRest component"
+    );
+
+    let type_info = world
+        .type_info_from(world.component_id::<flecs::rest::Rest>())
+        .expect("Rest component should be registered");
+    // SAFETY: `type_info_from` returned a non-null pointer to type info owned
+    // by the world, which outlives this borrow and is not mutated here.
+    let type_info = unsafe { &*type_info };
+    assert_eq!(
+        type_info.size,
+        size_of::<flecs::rest::Rest>() as i32,
+        "registered Rest component size does not match the Rust layout"
+    );
+    assert_eq!(
+        type_info.alignment,
+        align_of::<flecs::rest::Rest>() as i32,
+        "registered Rest component alignment does not match the Rust layout"
+    );
+}
+
+#[test]
 fn id_from_pair_type() {
     let world = World::new();
 
