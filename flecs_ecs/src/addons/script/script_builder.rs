@@ -88,6 +88,7 @@ impl<'a> ScriptBuilder<'a> {
     ///
     /// * C API: `ecs_script_init`
     pub fn build_from_file(&mut self, filename: &str) -> ScriptEntityView<'a> {
+        let _script_call = super::script_call_guard();
         let filename = compact_str::format_compact!("{}\0", filename);
         let world = self.world.world_ptr_mut();
 
@@ -120,6 +121,7 @@ impl<'a> ScriptBuilder<'a> {
     ///
     /// * C API: `ecs_script_init`
     pub fn build_from_code(&mut self, code: &str) -> ScriptEntityView<'a> {
+        let _script_call = super::script_call_guard();
         let code = compact_str::format_compact!("{}\0", code);
         let world = self.world.world_ptr_mut();
 

@@ -10,7 +10,17 @@ pub use flecs_ecs::prelude::*;
 #[cfg(test)]
 #[ctor::ctor]
 fn init() {
+    // Install the abort dispatcher through ecs_os_set_api(), once, before any test
+    // thread exists. Writing ecs_os_api.abort_ directly does not last: with
+    // FLECS_OS_API_IMPL, ecs_os_set_api_defaults() leaves the API "uninitialized",
+    // so every ecs_os_init() (every World::new()) re-runs it and resets abort_ to
+    // libc abort(). ecs_os_set_api() marks the API initialized for good.
     unsafe {
+        flecs_ecs::sys::ecs_os_set_api_defaults();
+        let mut api = flecs_ecs::sys::ecs_os_get_api();
+        ORIGINAL_ABORT = api.abort_;
+        api.abort_ = Some(abort_dispatch);
+        flecs_ecs::sys::ecs_os_set_api(&mut api);
         flecs_ecs::sys::ecs_os_init();
     }
 
@@ -19,106 +29,96 @@ fn init() {
     test_crash_handler::register();
 }
 
-/// RAII guard that temporarily replaces the Flecs `abort_` OS API callback
-/// with a Rust panic shim for the duration of its lifetime.
-///
-/// This lets tests use `catch_unwind` or `#[should_panic]` for code paths
-/// that would otherwise call `ecs_abort()` → SIGABRT.
-///
-/// The guard holds a mutex to prevent concurrent tests from racing on the
-/// global OS API state. Drop restores the original handler.
+/// The OS API abort callback in place before `abort_dispatch` (written once, in `init`).
+static mut ORIGINAL_ABORT: flecs_ecs::sys::ecs_os_api_abort_t = None;
+
+std::thread_local! {
+    /// Whether this thread holds a `FlecsPanicAbortGuard`.
+    static GUARDED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    /// Set by `abort_dispatch` on this thread: the libc `abort()` that Flecs calls right
+    /// after `ecs_os_abort()` must be suppressed so the panic can unwind.
+    static SUPPRESS_ABORT: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Flecs `abort_` callback for the whole test binary. On a thread that holds a
+/// `FlecsPanicAbortGuard` it turns `ecs_abort()` into a Rust panic; on every other
+/// thread it calls the original callback, so unrelated tests still abort for real.
+/// All state is thread-local: tests running in parallel cannot affect each other.
+unsafe extern "C-unwind" fn abort_dispatch() {
+    if !GUARDED.with(core::cell::Cell::get) {
+        // SAFETY: ORIGINAL_ABORT is written once in `init`, before any test thread runs.
+        if let Some(original) = unsafe { ORIGINAL_ABORT } {
+            unsafe { original() };
+        }
+        return;
+    }
+    SUPPRESS_ABORT.with(|s| s.set(true));
+    // Already unwinding (e.g. a Query drop fires another ecs_abort while the first
+    // panic unwinds): a second panic would abort the process, so return instead; the
+    // trailing abort() is suppressed by SUPPRESS_ABORT.
+    if std::thread::panicking() {
+        return;
+    }
+    panic!("flecs abort (ecs_assert / ecs_abort fired)");
+}
+
+/// Whether the C `abort()` (or macOS `__assert_rtn`) that follows `ecs_os_abort()`
+/// on this thread is the one to suppress.
+fn suppress_abort_on_this_thread() -> bool {
+    SUPPRESS_ABORT.with(core::cell::Cell::get)
+}
+
+/// RAII guard: while it lives, a Flecs `ecs_abort()` / failed `ecs_assert()` on
+/// *this thread* panics instead of aborting the process, so tests can use
+/// `#[should_panic]` or `catch_unwind` for those paths. Other threads are unaffected.
 ///
 /// # Example
 /// ```ignore
 /// let _guard = FlecsPanicAbortGuard::install();
 /// let result = std::panic::catch_unwind(|| { /* code that calls ecs_abort */ });
-/// // guard dropped here, original abort_ restored
 /// assert!(result.is_err());
 /// ```
 pub struct FlecsPanicAbortGuard {
-    original: flecs_ecs::sys::ecs_os_api_abort_t,
-    _lock: std::sync::MutexGuard<'static, ()>,
+    _not_send: core::marker::PhantomData<*const ()>,
 }
 
 impl FlecsPanicAbortGuard {
     pub fn install() -> Self {
-        use std::sync::{Mutex, OnceLock};
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        let mutex = LOCK.get_or_init(|| Mutex::new(()));
-        let lock = mutex
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        unsafe extern "C-unwind" fn panic_shim() {
-            // Signal the abort() override to suppress the redundant libc abort()
-            // that Flecs calls immediately after ecs_os_abort().
-            ABORT_GUARD_ACTIVE.store(true, core::sync::atomic::Ordering::SeqCst);
-            // Guard against double-panic: if Rust is already unwinding (e.g. a
-            // Query drop fires another ecs_abort during catch_unwind unwinding),
-            // a second panic!() would cause an immediate SIGABRT. Instead, just
-            // return — ABORT_GUARD_ACTIVE=true ensures the C abort() call that
-            // follows is suppressed by our no_mangle override.
-            if std::thread::panicking() {
-                return;
-            }
-            panic!("flecs abort (ecs_assert / ecs_abort fired)");
-        }
-
-        // ecs_os_set_api() is guarded — it silently no-ops after World::new() has
-        // already called ecs_os_init(). Directly mutate ecs_os_api.abort_ instead.
-        let original = unsafe {
-            let orig = flecs_ecs::sys::ecs_os_api.abort_;
-            flecs_ecs::sys::ecs_os_api.abort_ = Some(panic_shim);
-            orig
-        };
-
+        GUARDED.with(|g| g.set(true));
         FlecsPanicAbortGuard {
-            original,
-            _lock: lock,
+            _not_send: core::marker::PhantomData,
         }
     }
 }
 
 impl Drop for FlecsPanicAbortGuard {
     fn drop(&mut self) {
-        // Reset the flag so subsequent unguarded aborts still terminate.
-        ABORT_GUARD_ACTIVE.store(false, core::sync::atomic::Ordering::SeqCst);
-        // Directly restore ecs_os_api.abort_ (ecs_os_set_api is no-op after init).
-        unsafe {
-            flecs_ecs::sys::ecs_os_api.abort_ = self.original;
-        }
+        GUARDED.with(|g| g.set(false));
+        SUPPRESS_ABORT.with(|s| s.set(false));
     }
 }
 
-/// When the guard is active this is set to true so the `abort()` override knows
-/// to suppress the call (the panic from `ecs_os_abort()` is already in flight).
-pub(crate) static ABORT_GUARD_ACTIVE: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
-
-// Override libc abort() for the test binary only. When FlecsPanicAbortGuard is
-// active, ecs_abort expands to: ecs_os_abort() [→ panic_shim → panic!()]
-// followed immediately by abort() as a "satisfy compiler" no-op hint.
-// Without this override, abort() kills the process before Rust unwind completes.
-// This override makes abort() a no-op when the guard is active so the panic
-// started by panic_shim can propagate normally.
+// Override libc abort() for the test binary only. With a guard held, ecs_abort
+// expands to ecs_os_abort() [-> abort_dispatch -> panic!()] followed by abort(); this
+// override returns from that abort() on the same thread only, so the panic can
+// unwind. Every other abort() (other threads, heap corruption, panics that cannot
+// unwind) still kills the process.
 //
 // On Windows MSVC, #[no_mangle] abort conflicts with ucrt.lib (LNK2005). This
-// override is not needed there: panic_shim is extern "C-unwind", so the Rust
+// override is not needed there: abort_dispatch is extern "C-unwind", so the Rust
 // unwind propagates through C frames and the abort() line in ecs_abort is never
 // reached.
 #[cfg(not(target_os = "windows"))]
 #[unsafe(no_mangle)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn abort() {
-    // Suppress if guard is active OR if a Rust panic is already unwinding (secondary abort).
-    if ABORT_GUARD_ACTIVE.load(core::sync::atomic::Ordering::SeqCst) || std::thread::panicking() {
+    if suppress_abort_on_this_thread() {
         return;
     }
     libc::raise(libc::SIGABRT);
 }
 
 // macOS: C assert(e) calls __assert_rtn, not abort() directly.
-// Override it so ecs_assert()'s trailing `assert(condition)` is suppressed when guard is active.
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
 #[allow(unsafe_op_in_unsafe_fn)]
@@ -128,7 +128,7 @@ unsafe extern "C" fn __assert_rtn(
     _line: core::ffi::c_int,
     _expr: *const core::ffi::c_char,
 ) {
-    if ABORT_GUARD_ACTIVE.load(core::sync::atomic::Ordering::SeqCst) || std::thread::panicking() {
+    if suppress_abort_on_this_thread() {
         return;
     }
     libc::raise(libc::SIGABRT);

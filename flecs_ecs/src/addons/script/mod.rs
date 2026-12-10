@@ -62,3 +62,51 @@ pub use unmanaged_script::*;
 extern crate std;
 
 extern crate alloc;
+
+/// Held around every call that parses or evaluates a script.
+///
+/// Flecs reports script errors through log capture, which is process-global
+/// state (capture frames, the captured error buffer and a temporary swap of the
+/// OS API log callback). Two threads parsing or evaluating scripts at the same
+/// time, even on different worlds, corrupt that state (crashes, heap corruption).
+/// This lock serializes those calls process-wide. It is reentrant per thread, so a
+/// script that triggers Rust code which runs another script does not deadlock.
+///
+/// Remaining gap (needs a Flecs C fix): a Flecs warning or error logged on another
+/// thread while a script call is capturing still goes to the shared capture buffer.
+pub(crate) struct ScriptCallGuard {
+    #[cfg(feature = "std")]
+    _lock: Option<std::sync::MutexGuard<'static, ()>>,
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static SCRIPT_CALL_DEPTH: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+}
+
+/// Enters a script call; see [`ScriptCallGuard`].
+pub(crate) fn script_call_guard() -> ScriptCallGuard {
+    #[cfg(feature = "std")]
+    {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let depth = SCRIPT_CALL_DEPTH.with(|d| {
+            let depth = d.get();
+            d.set(depth + 1);
+            depth
+        });
+        let lock = (depth == 0).then(|| {
+            LOCK.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+        ScriptCallGuard { _lock: lock }
+    }
+    #[cfg(not(feature = "std"))]
+    ScriptCallGuard {}
+}
+
+impl Drop for ScriptCallGuard {
+    fn drop(&mut self) {
+        #[cfg(feature = "std")]
+        SCRIPT_CALL_DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
