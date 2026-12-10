@@ -49,11 +49,13 @@
 //! - [Flecs Script Manual](https://www.flecs.dev/flecs/md_docs_2FlecsScript.html)
 //! - [Flecs Script Tutorial](https://www.flecs.dev/flecs/flecsscripttutorial.html)
 
+mod function;
 mod script_builder;
 mod script_entity_view;
 mod unmanaged_script;
 mod world;
 
+pub use function::*;
 pub use script_builder::*;
 pub use script_entity_view::*;
 pub use unmanaged_script::*;
@@ -82,6 +84,25 @@ pub(crate) struct ScriptCallGuard {
 #[cfg(feature = "std")]
 std::thread_local! {
     static SCRIPT_CALL_DEPTH: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+    /// A panic caught by a script-function trampoline, re-raised once the
+    /// outermost script call has unwound past Flecs' process-global log capture.
+    /// Keeps the first payload; later ones are dropped.
+    static SCRIPT_PANIC: core::cell::RefCell<Option<alloc::boxed::Box<dyn core::any::Any + Send>>> =
+        const { core::cell::RefCell::new(None) };
+}
+
+/// Stores a panic payload caught by a script-function trampoline, so it can be
+/// re-raised once the outermost script call returns (see [`ScriptCallGuard`]).
+///
+/// Only the first payload is kept; a panic in a later trampoline call is dropped.
+#[cfg(feature = "std")]
+pub(crate) fn store_script_panic(payload: alloc::boxed::Box<dyn core::any::Any + Send>) {
+    SCRIPT_PANIC.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(payload);
+        }
+    });
 }
 
 /// Enters a script call; see [`ScriptCallGuard`].
@@ -107,6 +128,25 @@ pub(crate) fn script_call_guard() -> ScriptCallGuard {
 impl Drop for ScriptCallGuard {
     fn drop(&mut self) {
         #[cfg(feature = "std")]
-        SCRIPT_CALL_DEPTH.with(|d| d.set(d.get() - 1));
+        {
+            // Decrement the depth; when it reaches zero the outermost script call
+            // has returned (Flecs' log capture has already been popped), so a panic
+            // payload captured by a trampoline can be re-raised to the caller.
+            let remaining = SCRIPT_CALL_DEPTH.with(|d| {
+                let remaining = d.get() - 1;
+                d.set(remaining);
+                remaining
+            });
+            if remaining == 0 {
+                let payload = SCRIPT_PANIC.with(|slot| slot.borrow_mut().take());
+                if let Some(payload) = payload {
+                    // Don't resume during an already-unwinding thread: that would
+                    // abort. In that case the payload is simply dropped.
+                    if !std::thread::panicking() {
+                        std::panic::resume_unwind(payload);
+                    }
+                }
+            }
+        }
     }
 }
