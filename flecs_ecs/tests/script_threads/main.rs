@@ -3,10 +3,13 @@
 //! different worlds and threads at the same time must not corrupt that state.
 //! Its own test binary, so nothing else runs alongside.
 
+extern crate alloc;
+
 #[test]
 fn concurrent_script_errors_on_separate_worlds() {
     use flecs_ecs::prelude::*;
-    use std::sync::{Arc, Barrier};
+    use alloc::sync::Arc;
+    use std::sync::Barrier;
 
     const THREADS: usize = 16;
     const ROUNDS: usize = 200;
