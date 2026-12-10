@@ -78,6 +78,80 @@ impl<'a> ScriptEntityView<'a> {
         }
     }
 
+    /// Reload the script from new code, or from the file it was loaded from.
+    ///
+    /// The new code is parsed before the entities of the old version are deleted, so
+    /// when parsing fails the world is left untouched.
+    ///
+    /// # Arguments
+    ///
+    /// * code - The new script code, or `None` to reload from the file the script was
+    ///   created from.
+    ///
+    /// # Returns
+    ///
+    /// True if success, false if failed.
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_script_reload`
+    pub fn reload(&mut self, code: Option<&str>) -> bool {
+        let code = code.map(|code| compact_str::format_compact!("{}\0", code));
+        let code_ptr = match &code {
+            Some(code) => code.as_ptr() as *const core::ffi::c_char,
+            None => core::ptr::null(),
+        };
+
+        // SAFETY: self.world_ptr_mut() returns the valid world the script belongs to,
+        // *self.id is the script entity, and code_ptr is either null or points to a
+        // null-terminated string that outlives this call.
+        unsafe { sys::ecs_script_reload(self.world_ptr_mut(), *self.id, code_ptr) == 0 }
+    }
+
+    /// Save the code of the script to the file it was loaded from.
+    ///
+    /// When the script was not loaded from a file this operation does nothing and
+    /// succeeds.
+    ///
+    /// # Returns
+    ///
+    /// True if success, false if failed.
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_script_save`
+    pub fn save(&mut self) -> bool {
+        // SAFETY: self.world_ptr_mut() returns the valid world the script belongs to
+        // and *self.id is the script entity.
+        unsafe { sys::ecs_script_save(self.world_ptr_mut(), *self.id) == 0 }
+    }
+
+    /// Update the code of the script with the current values of the entities it created.
+    ///
+    /// Only statements with a constant value are compared: statements whose value
+    /// depends on a variable or function call, and components that changed entity or
+    /// were added or removed after evaluation, are left untouched.
+    ///
+    /// # Returns
+    ///
+    /// `Some(true)` if the script was updated, `Some(false)` if there were no changes,
+    /// `None` if the operation failed.
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_script_from_scene`
+    pub fn from_scene(&mut self) -> Option<bool> {
+        // SAFETY: self.world_ptr_mut() returns the valid world the script belongs to
+        // and *self.id is the script entity.
+        let result = unsafe { sys::ecs_script_from_scene(self.world_ptr_mut(), *self.id) };
+
+        match result {
+            1 => Some(true),
+            0 => Some(false),
+            _ => None,
+        }
+    }
+
     /// Convert script AST to string.
     /// This operation converts the script abstract syntax tree to a string, which can be used to debug a script.
     ///
