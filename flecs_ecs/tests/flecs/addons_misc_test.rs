@@ -65,6 +65,54 @@ fn script_builder_reuse_code_then_file() {
 }
 
 #[test]
+fn script_reload_from_code() {
+    let world = World::new();
+
+    let mut script = world.script().build_from_code("Foo {}");
+
+    assert!(world.try_lookup("Foo").is_some());
+
+    assert!(script.reload(Some("Bar {}")));
+    assert!(world.try_lookup("Foo").is_none());
+    assert!(world.try_lookup("Bar").is_some());
+
+    assert!(!script.reload(Some("invalid {")));
+    assert!(world.try_lookup("Bar").is_some());
+}
+
+#[test]
+fn script_save_without_file() {
+    let world = World::new();
+
+    let mut script = world.script().build_from_code("save_ent {}");
+
+    assert!(script.save());
+}
+
+#[test]
+fn script_from_scene_updates_code() {
+    #[derive(Component, Clone)]
+    struct ScriptValue {
+        value: i32,
+    }
+
+    let world = World::new();
+    world.component::<ScriptValue>().member(i32::id(), "value");
+
+    let mut script = world
+        .script()
+        .build_from_code("scene_ent { ScriptValue: {value: 10} }");
+
+    let entity = world
+        .try_lookup("scene_ent")
+        .expect("script should create scene_ent");
+    entity.set(ScriptValue { value: 20 });
+
+    assert_eq!(script.from_scene(), Some(true));
+    assert_eq!(script.from_scene(), Some(false));
+}
+
+#[test]
 fn alert_builder_try_build() {
     let world = World::new();
     world.import::<AlertsModule>();
