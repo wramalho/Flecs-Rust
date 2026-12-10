@@ -1345,13 +1345,9 @@ typedef struct ecs_allocator_t ecs_allocator_t;
 //// Debug macros
 ////////////////////////////////////////////////////////////////////////////////
 
-#ifndef FLECS_NDEBUG
+/* [flecs-rust] Table locks are taken in all builds (see flecs_check_unlocked). */
 #define ECS_TABLE_LOCK(world, table) ecs_table_lock(world, table)
 #define ECS_TABLE_UNLOCK(world, table) ecs_table_unlock(world, table)
-#else
-#define ECS_TABLE_LOCK(world, table)
-#define ECS_TABLE_UNLOCK(world, table)
-#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 //// Convenience macros for ctor, dtor, move, and copy
@@ -5295,7 +5291,6 @@ char* flecs_to_snake_case(
  */
 typedef struct ecs_suspend_readonly_state_t {
     bool is_readonly;
-    int32_t rust_defer; /* [flecs-rust] saved world defer depth */
     ecs_entity_t scope;
 } ecs_suspend_readonly_state_t;
 

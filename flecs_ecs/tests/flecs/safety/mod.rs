@@ -1362,10 +1362,9 @@ mod observer_in_system {
             system!(world, &Foo)
                 .immediate(true)
                 .each_entity(move |entity, _| {
-                    let world = entity.world();
-                    world.defer_suspend();
+                    // The actual world applies operations immediately (no stage queue).
+                    let world = entity.world().real_world();
                     world.event().add(id::<Foo>()).entity(entity).emit(&EventA);
-                    world.defer_resume();
                 });
             world.progress();
         }
@@ -1379,14 +1378,13 @@ mod observer_in_system {
             system!(world, &Foo)
                 .immediate(true)
                 .each_iter(move |iter, _, _| {
-                    let world = iter.world();
-                    world.defer_suspend();
+                    // The actual world applies operations immediately (no stage queue).
+                    let world = iter.world().real_world();
                     world
                         .event()
                         .add(id::<Foo>())
                         .entity(iter.entity(0usize))
                         .emit(&EventA);
-                    world.defer_resume();
                 });
             world.progress();
         }
@@ -1419,10 +1417,9 @@ mod observer_in_system {
             system!(world, &mut Foo)
                 .immediate(true)
                 .each_entity(move |entity, _| {
-                    let world = entity.world();
-                    world.defer_suspend();
+                    // The actual world applies operations immediately (no stage queue).
+                    let world = entity.world().real_world();
                     world.event().add(id::<Foo>()).entity(entity).emit(&EventA);
-                    world.defer_resume();
                 });
             world.progress();
         }
@@ -1436,14 +1433,13 @@ mod observer_in_system {
             system!(world, &mut Foo)
                 .immediate(true)
                 .each_iter(move |iter, _, _| {
-                    let world = iter.world();
-                    world.defer_suspend();
+                    // The actual world applies operations immediately (no stage queue).
+                    let world = iter.world().real_world();
                     world
                         .event()
                         .add(id::<Foo>())
                         .entity(iter.entity(0usize))
                         .emit(&EventA);
-                    world.defer_resume();
                 });
             world.progress();
         }
@@ -1474,10 +1470,9 @@ mod observer_in_system {
             system!(world, &mut Foo)
                 .immediate(true)
                 .each_entity(move |entity, _| {
-                    let world = entity.world();
-                    world.defer_suspend();
+                    // The actual world applies operations immediately (no stage queue).
+                    let world = entity.world().real_world();
                     world.event().add(id::<Foo>()).entity(entity).emit(&EventA);
-                    world.defer_resume();
                 });
             world.progress();
         }
@@ -1491,14 +1486,13 @@ mod observer_in_system {
             system!(world, &mut Foo)
                 .immediate(true)
                 .each_iter(move |iter, _, _| {
-                    let world = iter.world();
-                    world.defer_suspend();
+                    // The actual world applies operations immediately (no stage queue).
+                    let world = iter.world().real_world();
                     world
                         .event()
                         .add(id::<Foo>())
                         .entity(iter.entity(0usize))
                         .emit(&EventA);
-                    world.defer_resume();
                 });
             world.progress();
         }

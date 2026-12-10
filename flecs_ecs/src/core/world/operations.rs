@@ -402,17 +402,18 @@ impl World {
         unsafe { sys::ecs_stage_is_readonly(self.raw_world.as_ptr()) }
     }
 
-    /// Defers operations until the end of the frame.
+    /// Queues the ECS operations done in `func` and applies them when it returns.
     ///
-    /// When this operation is invoked while iterating, the operations between
-    /// [`World::defer_begin()`] and [`World::defer_end()`] are executed at the
-    /// end of the frame.
+    /// Flecs has no world-wide defer mode: operations on the world execute
+    /// immediately, operations on a *stage* are queued. `defer` hands `func`
+    /// the main stage; operations made through it, and through entities
+    /// created or looked up through it, are queued and merged when `func`
+    /// returns (also if it panics). The borrow ends with the closure, so the
+    /// stage cannot escape it.
     ///
-    /// # Thread Safety
-    /// This operation is thread safe.
-    ///
-    /// # Returns
-    /// Whether the operation was successful.
+    /// Nested `defer` scopes merge once, when the outermost one ends. If `self`
+    /// already is a stage (inside a system or observer), `func` gets `self`:
+    /// its operations stay queued until that callback's scope ends.
     ///
     /// # Example
     ///
@@ -421,168 +422,56 @@ impl World {
     ///
     /// #[derive(Component)]
     /// struct Position {
-    ///     x: i32,
-    ///     y: i32,
+    ///     x: f32,
+    ///     y: f32,
     /// }
     ///
     /// let world = World::new();
+    /// let e = world.entity();
     ///
-    /// world.defer_begin();
-    ///
-    /// let e = world.entity().set(Position { x: 10, y: 20 });
-    ///
-    /// assert!(!e.has(Position::id()));
-    ///
-    /// world.defer_end();
-    ///
-    /// assert!(e.has(Position::id()));
-    /// ```
-    ///
-    /// # See also
-    ///
-    /// * [`World::defer()`]
-    /// * [`World::defer_end()`]
-    /// * [`World::defer_suspend()`]
-    /// * [`World::defer_resume()`]
-    /// * [`World::is_deferred()`]
-    pub fn defer_begin(&self) -> bool {
-        unsafe { sys::ecs_rust_defer_begin(self.raw_world.as_ptr()) }
-    }
-
-    /// Ends a block of operations to defer.
-    ///
-    /// This should follow a [`World::defer_begin()`] call.
-    ///
-    /// # Thread Safety
-    /// This operation is thread safe.
-    ///
-    /// # Returns
-    /// Whether the operation was successful.
-    ///
-    /// # Example
-    ///
-    /// see [`World::defer_begin`]
-    ///
-    /// # See also
-    ///
-    /// * [`World::defer()`]
-    /// * [`World::defer_begin()`]
-    /// * [`World::defer_suspend()`]
-    /// * [`World::defer_resume()`]
-    /// * [`World::is_deferred()`]
-    pub fn defer_end(&self) -> bool {
-        unsafe { sys::ecs_rust_defer_end(self.raw_world.as_ptr()) }
-    }
-
-    /// Test whether deferring is enabled.
-    ///
-    /// # Returns
-    ///
-    /// Whether deferring is enabled.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use flecs_ecs::prelude::*;
-    ///
-    /// let world = World::new();
-    ///
-    /// assert!(!world.is_deferred());
-    ///
-    /// world.defer_begin();
-    ///
-    /// assert!(world.is_deferred());
-    ///
-    /// world.defer_end();
-    ///
-    /// assert!(!world.is_deferred());
-    /// ```
-    ///
-    /// # See also
-    ///
-    /// * [`World::defer()`]
-    /// * [`World::defer_begin()`]
-    /// * [`World::defer_end()`]
-    /// * [`World::defer_suspend()`]
-    /// * [`World::defer_resume()`]
-    pub fn is_deferred(&self) -> bool {
-        unsafe { sys::ecs_rust_is_deferred(self.raw_world.as_ptr()) }
-    }
-
-    /// Test if deferring is suspended for the current stage
-    /// (see [`World::defer_suspend()`]).
-    pub fn is_defer_suspended(&self) -> bool {
-        unsafe { sys::ecs_rust_is_defer_suspended(self.raw_world.as_ptr()) }
-    }
-
-    /// Defers all operations executed in the passed-in closure.
-    ///
-    /// # Arguments
-    ///
-    /// * `func` - The closure to execute.
-    ///
-    /// # Examples
-    /// ```
-    /// # use flecs_ecs::core::World;
-    /// # let world = World::new();
-    /// let return_something_if_wanted = world.defer(|| {
-    ///     // deferred operations here
+    /// world.defer(|stage| {
+    ///     stage.entity_from_id(e).set(Position { x: 1.0, y: 2.0 });
+    ///     assert!(!e.has(Position::id())); // queued
     /// });
+    ///
+    /// assert!(e.has(Position::id())); // merged
     /// ```
     ///
     /// # See also
     ///
-    /// * [`World::defer_begin()`]
-    /// * [`World::defer_end()`]
-    /// * [`World::defer_suspend()`]
-    /// * [`World::defer_resume()`]
-    /// * [`World::is_deferred()`]
-    pub fn defer<T>(&self, func: impl FnOnce() -> T) -> T {
-        unsafe {
-            sys::ecs_rust_defer_begin(self.raw_world.as_ptr());
+    /// * [`World::stage()`]
+    /// * [`World::merge()`]
+    /// * [`World::is_stage()`]
+    pub fn defer<T>(&self, func: impl FnOnce(&World) -> T) -> T {
+        if self.is_stage() {
+            return func(self);
         }
-        let result = func();
-        unsafe {
-            sys::ecs_rust_defer_end(self.raw_world.as_ptr());
-        }
-        result
-    }
 
-    /// Suspends deferring of operations but do flush the queue.
-    ///
-    /// This operation can be used to do an undeferred operation
-    /// while not flushing the operations in the queue.
-    ///
-    /// An application should invoke [`World::defer_resume()`] before
-    /// [`World::defer_end()`] is called. The operation may only be called
-    /// when deferring is enabled.
-    ///
-    /// # See also
-    ///
-    /// * [`World::defer()`]
-    /// * [`World::defer_begin()`]
-    /// * [`World::defer_end()`]
-    /// * [`World::defer_resume()`]
-    /// * [`World::is_deferred()`]
-    pub fn defer_suspend(&self) {
-        unsafe {
-            sys::ecs_rust_defer_suspend(self.raw_world.as_ptr());
+        struct MergeOnDrop<'w> {
+            stage: WorldRef<'w>,
+            ctx: &'w WorldCtx,
         }
-    }
 
-    /// Resumes deferring of operations.
-    ///
-    /// # See also
-    ///
-    /// * [`World::defer()`]
-    /// * [`World::defer_begin()`]
-    /// * [`World::defer_end()`]
-    /// * [`World::defer_suspend()`]
-    /// * [`World::is_deferred()`]
-    pub fn defer_resume(&self) {
-        unsafe {
-            sys::ecs_rust_defer_resume(self.raw_world.as_ptr());
+        impl Drop for MergeOnDrop<'_> {
+            fn drop(&mut self) {
+                let depth = self.ctx.defer_depth.get() - 1;
+                self.ctx.defer_depth.set(depth);
+                // While readonly (inside a frame) the frame merges the stage.
+                if depth == 0 && !self.stage.real_world().is_readonly() {
+                    self.stage.merge();
+                }
+            }
         }
+
+        // SAFETY: the binding context of a live world is its WorldCtx, which
+        // lives as long as the world.
+        let ctx = unsafe { &*World::get_context(self.raw_world.as_ptr()) };
+        ctx.defer_depth.set(ctx.defer_depth.get() + 1);
+        let guard = MergeOnDrop {
+            stage: self.stage(0),
+            ctx,
+        };
+        func(&guard.stage)
     }
 
     /// Configure world to have N stages.
@@ -1045,7 +934,6 @@ impl World {
         unsafe { sys::ecs_get_ctx(self.raw_world.as_ptr()) }
     }
 
-    #[expect(dead_code, reason = "possibly used in the future")]
     pub(crate) fn get_context(world: *mut sys::ecs_world_t) -> *mut WorldCtx {
         unsafe { sys::ecs_get_binding_ctx(world) as *mut WorldCtx }
     }
@@ -1384,9 +1272,8 @@ impl World {
     /// }
     ///
     /// let world = World::new();
-    /// let a = world.entity().set(Position { x: 10, y: 20 }).with(|| {
-    ///     world.entity_named("X");
-    /// });
+    /// let a = world.entity().set(Position { x: 10, y: 20 });
+    /// world.entity_named("X").add(a);
     ///
     /// let x = world.lookup_recursive("X");
     /// assert!(x.has(a));
@@ -1867,63 +1754,6 @@ impl World {
     /// A scoped world.
     pub fn scope_name(&self, name: &str, f: impl FnMut(&World)) {
         self.scope(EntityView::new_named(self, name).id, f);
-    }
-
-    /// all entities created in function are created with id
-    ///
-    /// # Arguments
-    ///
-    /// * `id`: The id to create entities with.
-    /// * `func`: The function to run.
-    pub fn with(&self, id: impl IntoId, mut func: impl FnMut()) {
-        // SAFETY: raw_world is a valid, live world pointer.
-        let prev: sys::ecs_id_t =
-            unsafe { sys::ecs_rust_set_with(self.raw_world.as_ptr(), *id.into_id(self)) };
-        func();
-        // SAFETY: raw_world is still the same valid world pointer; prev is the value
-        // ecs_set_with returned above, restoring the previous with-id.
-        unsafe {
-            sys::ecs_rust_set_with(self.raw_world.as_ptr(), prev);
-        }
-    }
-
-    /// Entities created in function are created with enum constant
-    ///
-    /// # Type Parameters
-    ///
-    /// * `T`: The enum type.
-    ///
-    /// # Arguments
-    ///
-    /// * `enum_value`: The enum value to give the entity.
-    /// * `func`: The function to run.
-    pub fn with_enum<T>(&self, enum_value: T, func: impl FnMut())
-    where
-        T: ComponentId + ComponentType<Enum> + EnumComponentInfo,
-    {
-        self.with(enum_value.id_variant(self), func);
-    }
-
-    /// Entities created in function are created with enum tag pair
-    ///
-    /// # Type Parameters
-    ///
-    /// * `First`: The first element of the pair.
-    /// * `Second`: The enum component type.
-    ///
-    /// # Arguments
-    ///
-    /// * `enum_value`: The enum value to give the entity.
-    /// * `func`: The function to run.
-    pub fn with_enum_pair<First, Second>(&self, enum_value: Second, func: impl FnMut())
-    where
-        First: ComponentId,
-        Second: ComponentId + ComponentType<Enum> + EnumComponentInfo,
-    {
-        self.with(
-            ecs_pair(First::entity_id(self), **(enum_value.id_variant(self))),
-            func,
-        );
     }
 
     /// Delete all entities with the given id

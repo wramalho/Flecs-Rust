@@ -173,12 +173,12 @@ pub fn create_delete_entities_cmd(criterion: &mut Criterion) {
         bencher.iter_custom(|iters| {
             let start = Instant::now();
             for _ in 0..iters {
-                world.defer_begin();
+                let stage = world.stage(0);
                 for _ in 0..ENTITY_COUNT {
-                    let entity = world.entity();
-                    entity.destruct();
+                    let entity = stage.entity();
+                    entity.mut_current_stage(stage).destruct();
                 }
-                world.defer_end();
+                stage.merge();
             }
             let elapsed = start.elapsed();
             elapsed / 2 //time average per entity operation
@@ -191,12 +191,12 @@ pub fn create_delete_entities_cmd(criterion: &mut Criterion) {
         bencher.iter_custom(|iters| {
             let start = Instant::now();
             for _ in 0..iters {
-                world.defer_begin();
+                let stage = world.stage(0);
                 for _ in 0..ENTITY_COUNT {
-                    let entity = world.entity_named("hello");
-                    entity.destruct();
+                    let entity = stage.entity_named("hello");
+                    entity.mut_current_stage(stage).destruct();
                 }
-                world.defer_end();
+                stage.merge();
             }
             let elapsed = start.elapsed();
             elapsed / (ENTITY_COUNT * 2) //time average per entity operation

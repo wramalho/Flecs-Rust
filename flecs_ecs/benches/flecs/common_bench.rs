@@ -216,9 +216,9 @@ macro_rules! add_component_range {
 
 macro_rules! add_component_range_cmd {
     ($world:expr, $entity:expr, $component:ty, $start:expr, $end:expr) => {{
-        $world.defer_begin();
+        let stage = $world.stage(0);
         add_component_range!($world, $entity, $component, $start, $end);
-        $world.defer_end();
+        stage.merge();
     }};
 }
 
@@ -297,9 +297,9 @@ macro_rules! set_component_range {
 
 macro_rules! set_component_range_cmd {
     ($world:expr, $entity:expr, $component:ty, $start:expr, $end:expr) => {{
-        $world.defer_begin();
+        let stage = $world.stage(0);
         set_component_range!($world, $entity, $component, $start, $end);
-        $world.defer_end();
+        stage.merge();
     }};
 }
 
@@ -313,9 +313,9 @@ macro_rules! remove_component_range {
 
 macro_rules! remove_component_range_cmd {
     ($world:expr, $entity:expr, $component:ty, $start:expr, $end:expr) => {{
-        $world.defer_begin();
+        let stage = $world.stage(0);
         remove_component_range!($world, $entity, $component, $start, $end);
-        $world.defer_end();
+        stage.merge();
     }};
 }
 
@@ -358,9 +358,9 @@ macro_rules! get_mut_component_range {
 #[allow(unused)]
 macro_rules! get_mut_component_range_cmd {
     ($world:expr, $entity:expr, $component:ty, $start:expr, $end:expr) => {{
-        $world.defer_begin();
+        let stage = $world.stage(0);
         get_mut_component_range!($world, $entity, $component, $start, $end);
-        $world.defer_end();
+        stage.merge();
     }};
 }
 
@@ -462,14 +462,14 @@ macro_rules! bench_create_delete_entity_cmd {
                 bencher.iter_custom(|iters| {
                     let start = Instant::now();
                     for _ in 0..iters {
-                        world.defer_begin();
+                        let stage = world.stage(0);
                         for _ in 0..$entity_count {
-                            let entity = world.entity();
+                            let entity = stage.entity();
                             $benchmark!(&world, entity, $ttype, $start, $end);
                             //add_component_range!(world, entity, $ttype, $start, $end);
-                            entity.destruct();
+                            entity.mut_current_stage(stage).destruct();
                         }
-                        world.defer_end();
+                        stage.merge();
                     }
                     let elapsed = start.elapsed();
                     elapsed / (2 + ($end - $start + 1) * $entity_count) //time average per entity operation

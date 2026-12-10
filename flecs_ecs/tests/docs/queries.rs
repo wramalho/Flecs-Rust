@@ -142,9 +142,9 @@ fn queries_iteration_12() {
     let world = World::new();
     let q = world.new_query::<&Position>();
 
-    world.defer(|| {
+    world.defer(|stage| {
         q.each_entity(|e, p| {
-            e.add(Velocity::id()); // OK
+            e.mut_current_stage(stage).add(Velocity::id()); // OK
         });
     }); // operations are executed here
 }
@@ -154,13 +154,13 @@ fn queries_iteration_13() {
     let world = World::new();
     let q = world.new_query::<&Position>();
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
     q.each_entity(|e, p| {
-        e.add(Velocity::id()); // OK
+        e.mut_current_stage(stage).add(Velocity::id()); // OK
     });
 
-    world.defer_end(); // operations are executed here
+    stage.defer_end(); // operations are executed here
 }
 
 #[test]

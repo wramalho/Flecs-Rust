@@ -418,12 +418,3 @@ pub unsafe fn flecs_components_get_any(
 ) -> *mut crate::ecs_component_record_t {
     unsafe { crate::flecs_components_get(crate::ecs_get_world(world as *const _) as *const _, id) }
 }
-
-/// World handle to expose to code running inside an iterator callback, with
-/// Flecs 4.1 semantics (see `ecs_rust_iter_world`).
-#[inline]
-pub fn iter_world(it: &crate::ecs_iter_t) -> *mut crate::ecs_world_t {
-    // SAFETY: `it` is a valid iterator; the function only reads its world and
-    // stage pointers.
-    unsafe { crate::ecs_rust_iter_world(it) }
-}

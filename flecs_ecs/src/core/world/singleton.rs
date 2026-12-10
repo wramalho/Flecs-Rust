@@ -23,7 +23,7 @@ pub trait WorldGet<Return> {
     /// - This will panic if within the callback you do any operation that could invalidate the reference.
     ///   This happens when the entity is moved to a different table in memory. Such as adding, removing components or
     ///   creating/deleting entities where the entity belongs to the same table (which could cause a table grow operation).
-    ///   In case you need to do such operations, you can either do it after the get operation or defer the world with `world.defer_begin()`.
+    ///   In case you need to do such operations, you can either do it after the get operation or queue them on a stage with `world.defer(|stage| ..)`.
     ///
     /// # Returns
     ///
@@ -91,7 +91,7 @@ pub trait WorldGet<Return> {
     /// - This will panic if within the callback you do any operation that could invalidate the reference.
     ///   This happens when the entity is moved to a different table in memory. Such as adding, removing components or
     ///   creating/deleting entities where the entity belongs to the same table (which could cause a table grow operation).
-    ///   In case you need to do such operations, you can either do it after the get operation or defer the world with `world.defer_begin()`.
+    ///   In case you need to do such operations, you can either do it after the get operation or queue them on a stage with `world.defer(|stage| ..)`.
     ///
     /// - `get` assumes when not using `Option` wrapper, that the entity has the component.
     ///   This will panic if the entity does not have the component. If unsure, use `Option` wrapper or `try_get` function instead.
@@ -140,6 +140,8 @@ impl<Return> WorldGet<Return> for World {
 
         if has_all_components {
             let tuple = tuple_data.get_tuple();
+            let mut _storage = StorageLock::new(self);
+            T::lock_singleton_storage(self, &mut _storage);
 
             #[cfg(feature = "flecs_safety_locks")]
             {
@@ -158,10 +160,7 @@ impl<Return> WorldGet<Return> for World {
 
             #[cfg(not(feature = "flecs_safety_locks"))]
             {
-                self.defer_begin();
-                let ret = callback(tuple);
-                self.defer_end();
-                return Some(ret);
+                return Some(callback(tuple));
             }
         }
         None
@@ -173,6 +172,8 @@ impl<Return> WorldGet<Return> for World {
     ) -> Return {
         let tuple_data = T::create_ptrs_singleton::<true>(self);
         let tuple = tuple_data.get_tuple();
+        let mut _storage = StorageLock::new(self);
+        T::lock_singleton_storage(self, &mut _storage);
 
         #[cfg(feature = "flecs_safety_locks")]
         {
@@ -187,10 +188,7 @@ impl<Return> WorldGet<Return> for World {
 
         #[cfg(not(feature = "flecs_safety_locks"))]
         {
-            self.defer_begin();
-            let ret = callback(tuple);
-            self.defer_end();
-            ret
+            callback(tuple)
         }
     }
 }

@@ -1,7 +1,5 @@
 #![allow(dead_code)]
 
-use flecs_ecs::core::*;
-
 use crate::common_test::*;
 
 #[test]

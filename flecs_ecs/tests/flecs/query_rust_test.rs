@@ -1,6 +1,4 @@
 #![allow(dead_code)]
-use flecs_ecs::core::*;
-use flecs_ecs::macros::*;
 
 use crate::common_test::*;
 
@@ -3263,9 +3261,9 @@ fn query_not_w_write() {
     let e = world.entity().add(A::id());
 
     let mut count = 0;
-    world.defer(|| {
+    world.defer(|stage| {
         q.each_entity(|e, ()| {
-            e.add(B::id());
+            e.mut_current_stage(stage).add(B::id());
             count += 1;
         });
     });

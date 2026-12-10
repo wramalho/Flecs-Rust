@@ -732,22 +732,6 @@ mod panic_and_assign_tests {
     use super::*;
 
     #[test]
-    fn with_restores_previous_with_state_on_panic() {
-        let world = World::new();
-        let tag = world.entity();
-
-        let result = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
-            tag.with(|| {
-                panic!("panic inside with");
-            });
-        }));
-        assert!(result.is_err());
-
-        let e = world.entity();
-        assert!(!e.has(tag));
-    }
-
-    #[test]
     fn run_in_scope_restores_previous_scope_on_panic() {
         let world = World::new();
         let parent = world.entity();

@@ -1,8 +1,5 @@
 #![allow(dead_code)]
 
-use flecs_ecs::core::*;
-use flecs_ecs::macros::*;
-
 use crate::common_test::*;
 
 #[derive(Debug, Component)]
@@ -805,19 +802,19 @@ fn on_set_w_defer_set() {
         assert_eq!(count, 0);
     });
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    world.get::<&mut Count>(|count| {
+    stage.get::<&mut Count>(|count| {
         assert_eq!(count, 0);
     });
 
-    e.set(Position { x: 10, y: 20 });
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
 
-    world.get::<&mut Count>(|count| {
+    stage.get::<&mut Count>(|count| {
         assert_eq!(count, 0);
     });
 
-    world.defer_end();
+    stage.merge();
 
     world.get::<&mut Count>(|count| {
         assert_eq!(count, 1);
@@ -1502,9 +1499,9 @@ fn implicit_register_in_emit_for_named_entity_w_defer() {
         assert!((evt.value - 10.0).abs() < f32::EPSILON);
     });
 
-    world.defer_begin();
-    e1.emit(&MyEvent { value: 10.0 });
-    world.defer_end();
+    let stage = world.stage(0);
+    e1.mut_current_stage(stage).emit(&MyEvent { value: 10.0 });
+    stage.merge();
 }
 
 #[test]
@@ -1524,9 +1521,9 @@ fn add_to_named_in_emit_for_named_entity_w_defer() {
         assert!((evt.value - 10.0).abs() < f32::EPSILON);
     });
 
-    world.defer_begin();
-    e1.emit(&MyEvent { value: 10.0 });
-    world.defer_end();
+    let stage = world.stage(0);
+    e1.mut_current_stage(stage).emit(&MyEvent { value: 10.0 });
+    stage.merge();
 }
 
 #[test]

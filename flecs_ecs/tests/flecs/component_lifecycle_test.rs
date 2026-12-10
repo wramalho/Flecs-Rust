@@ -586,16 +586,16 @@ fn drop_on_remove() {
         .entity_named("object 3")
         .set(PodDefaultCloneDrop::new(3));
 
-    world.defer_begin();
+    let stage = world.stage(0);
     world
         .query::<&PodDefaultCloneDrop>()
         .build()
         .each_entity(|ent, _| {
             ent.each_component(|e| {
-                ent.remove(e);
+                ent.mut_current_stage(stage).remove(e);
             });
         });
-    world.defer_end();
+    stage.merge();
 
     test_pod_drop(3);
 }
@@ -1210,12 +1210,12 @@ fn no_default_set_deferred() {
 
     world.component::<&NoDefault>();
 
-    world.defer_begin();
-    world.entity().set(NoDefault::new(1));
+    let stage = world.stage(0);
+    stage.entity().set(NoDefault::new(1));
     test_no_default_ctor(1);
     test_no_default_clone(0);
     test_no_default_drop(0);
-    world.defer_end();
+    stage.merge();
     world.entity().set(NoDefault::new(1));
     //try_set::<NoDefault>(&world, NoDefault::new(1));
     test_no_default_ctor(2);
@@ -1840,13 +1840,13 @@ fn defer_set() {
     let world = world_new();
     world.component::<PodDefaultCloneDrop>();
 
-    world.defer_begin();
-    let e = world.entity().set(PodDefaultCloneDrop::new(5));
+    let stage = world.stage(0);
+    let e = stage.entity().set(PodDefaultCloneDrop::new(5));
     test_pod_ctor(1);
     test_pod_clone(0);
     test_pod_drop(0);
     assert!(!e.has(PodDefaultCloneDrop::id()));
-    world.defer_end();
+    stage.merge();
     assert!(e.has(PodDefaultCloneDrop::id()));
     test_pod_ctor(1);
     test_pod_clone(0);
@@ -1999,13 +1999,13 @@ fn dtor_after_defer_set() {
 
     let e = world.entity();
 
-    world.defer_begin();
-    e.set(PodDefaultCloneDrop::new(10));
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(PodDefaultCloneDrop::new(10));
     assert!(!e.has(PodDefaultCloneDrop::id()));
     test_pod_ctor(1);
     test_pod_drop(0);
     test_pod_clone(0);
-    world.defer_end();
+    stage.merge();
 
     assert!(e.has(PodDefaultCloneDrop::id()));
     test_pod_ctor(1);
@@ -2497,12 +2497,12 @@ fn lifecycle_emplace_defer_use_move_ctor() {
 
     let e = world.entity();
 
-    world.defer_begin();
-    e.set(NoDefaultInvoked::new(10));
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(NoDefaultInvoked::new(10));
     assert!(!e.has(NoDefaultInvoked::id()));
     test_no_default_invoked_ctor(1);
     test_no_default_invoked_drop(0);
-    world.defer_end();
+    stage.merge();
 
     assert!(e.has(NoDefaultInvoked::id()));
     test_no_default_invoked_ctor(1);
@@ -2835,10 +2835,11 @@ fn component_lifecycle_defer_emplace() {
 
     let e = world.entity();
 
-    world.defer_begin();
-    e.set(DeferEmplaceTest::new(10.0, 20.0));
+    let stage = world.stage(0);
+    e.mut_current_stage(stage)
+        .set(DeferEmplaceTest::new(10.0, 20.0));
     assert!(!e.has(DeferEmplaceTest::id()));
-    world.defer_end();
+    stage.merge();
     assert!(e.has(DeferEmplaceTest::id()));
 
     e.get::<&DeferEmplaceTest>(|p| {
@@ -2855,10 +2856,10 @@ fn component_lifecycle_emplace_defer_use_move_ctor() {
 
     let e = world.entity();
 
-    world.defer_begin();
-    e.set(NoDefaultInvoked::new(10));
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(NoDefaultInvoked::new(10));
     assert!(!e.has(NoDefaultInvoked::id()));
-    world.defer_end();
+    stage.merge();
 
     assert!(e.has(NoDefaultInvoked::id()));
     e.get::<&NoDefaultInvoked>(|p| {

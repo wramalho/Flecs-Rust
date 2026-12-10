@@ -5,8 +5,6 @@
 
 use core::ffi::c_void;
 
-use flecs_ecs::core::*;
-use flecs_ecs::macros::*;
 use timer::TimerAPI;
 
 use crate::common_test::*;

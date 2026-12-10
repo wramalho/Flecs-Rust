@@ -361,11 +361,8 @@ fn flecs_system_docs_compile_test() {
         .immediate(true)
         .run(|mut it| {
             while it.next() {
-                // ECS operations ran here are visible after running the system
-                it.world().defer_suspend();
-                // ECS operations ran here are immediately visible
-                it.world().defer_resume();
-                // ECS operations ran here are visible after running the system
+                // Operations on it.world() (the stage) are visible after running the system
+                // Operations on it.real_world() are immediately visible
             }
         });
 
@@ -503,30 +500,31 @@ fn flecs_query_docs_compile_test() {
 
     let q = world.new_query::<&Position>();
 
-    world.defer(|| {
-        q.each_entity(|e, p| {
+    world.defer(|stage| {
+        // Iterating on the stage hands out entity handles that queue.
+        q.iter_stage(stage).each_entity(|e, p| {
             e.add(Velocity::id()); // OK
         });
     }); // operations are executed here
 
     let q = world.new_query::<&Position>();
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    q.each_entity(|e, p| {
+    q.iter_stage(stage).each_entity(|e, p| {
         e.add(Velocity::id()); // OK
     });
 
-    world.defer_end(); // operations are executed here
+    stage.merge(); // operations are executed here
 
-    let q = world.new_query::<(&mut Position, &Velocity)>();
+    let q = stage.new_query::<(&mut Position, &Velocity)>();
 
     q.each(|(p, v)| { /* */ });
 
-    let q = world.query::<&mut Position>().with(&Velocity::id()).build();
+    let q = stage.query::<&mut Position>().with(&Velocity::id()).build();
 
-    let npc = world.entity();
-    let platoon_01 = world.entity();
+    let npc = stage.entity();
+    let platoon_01 = stage.entity();
 
     let q = world
         .query::<(&mut Position, &Velocity)>()
@@ -535,10 +533,10 @@ fn flecs_query_docs_compile_test() {
         .build();
 
     // Register component type so we can look it up by name
-    world.component::<Position>();
+    stage.component::<Position>();
 
     // Create entity with name so we can look it up
-    let npc = world.entity_named("npc");
+    let npc = stage.entity_named("npc");
 
     let q = world
         .query::<(&Position, &Npc)>()
@@ -546,13 +544,13 @@ fn flecs_query_docs_compile_test() {
         .with("Position")
         .build();
 
-    let e = world.entity().add(Position::id()).add(Velocity::id());
+    let e = stage.entity().add(Position::id()).add(Velocity::id());
 
-    let q = world.query::<()>().with(id::<flecs::Wildcard>()).build();
+    let q = stage.query::<()>().with(id::<flecs::Wildcard>()).build();
 
-    let e = world.entity().add(Position::id()).add(Velocity::id());
+    let e = stage.entity().add(Position::id()).add(Velocity::id());
 
-    let q = world.query::<()>().with(id::<flecs::Any>()).build();
+    let q = stage.query::<()>().with(id::<flecs::Any>()).build();
 
     #[derive(Component, Default)]
     struct Eats {
@@ -562,20 +560,20 @@ fn flecs_query_docs_compile_test() {
     #[derive(Component, Default)]
     struct Apples;
 
-    let q = world.new_query::<&mut (Eats, Apples)>();
+    let q = stage.new_query::<&mut (Eats, Apples)>();
 
     q.each(|eats| {
         eats.value += 1.0;
     });
 
-    let eats = world.component::<Eats>();
-    let apples = world.component::<Apples>();
+    let eats = stage.component::<Eats>();
+    let apples = stage.component::<Apples>();
 
-    let q1 = world.query::<()>().with((Eats::id(), Apples::id())).build();
+    let q1 = stage.query::<()>().with((Eats::id(), Apples::id())).build();
 
-    let q2 = world.query::<()>().with((Eats::id(), apples)).build();
+    let q2 = stage.query::<()>().with((Eats::id(), apples)).build();
 
-    let q3 = world.query::<()>().with((eats, apples)).build();
+    let q3 = stage.query::<()>().with((eats, apples)).build();
 
     let q = world
         .query::<()>()
@@ -620,7 +618,7 @@ fn flecs_query_docs_compile_test() {
         .build();
 
     // Velocity term will be added with InOutKind::In modifier due to `&`
-    let q = world.new_query::<(&mut Position, &Velocity)>();
+    let q = stage.new_query::<(&mut Position, &Velocity)>();
 
     let q = world
         .query::<()>()
@@ -657,7 +655,7 @@ fn flecs_query_docs_compile_test() {
         .and()
         .build();
 
-    let q = world.new_query::<(&mut Position, &Velocity)>();
+    let q = stage.new_query::<(&mut Position, &Velocity)>();
 
     let q2 = world
         .query::<()>()
@@ -689,12 +687,12 @@ fn flecs_query_docs_compile_test() {
             let v = it.field::<Mass>(2); // not 4, because of the Or expression
 
             let vs_id = it.id(1);
-            if vs_id == world.component_id::<Velocity>() {
+            if vs_id == stage.component_id::<Velocity>() {
                 // We can only use ecs_field if the field type is the same for all results,
                 // but we can use table_range() to get the table column directly.
                 let v = it.range().unwrap().get_mut::<Velocity>();
                 // iterate as usual
-            } else if vs_id == world.component_id::<Speed>() {
+            } else if vs_id == stage.component_id::<Speed>() {
                 let s = it.range().unwrap().get_mut::<Speed>();
                 // iterate as usual
             }
@@ -730,7 +728,7 @@ fn flecs_query_docs_compile_test() {
         .without(Velocity::id())
         .build();
 
-    let q = world.new_query::<(&Position, Option<&Velocity>)>();
+    let q = stage.new_query::<(&Position, Option<&Velocity>)>();
 
     q.each(|(p, v)| {
         if let Some(v) = v {
@@ -777,7 +775,7 @@ fn flecs_query_docs_compile_test() {
         .flags(sys::EcsIsName)
         .build();
 
-    let type_list = world.prefab().add(Position::id()).add(Velocity::id());
+    let type_list = stage.prefab().add(Position::id()).add(Velocity::id());
 
     let q = world
         .query::<()>()
@@ -811,7 +809,7 @@ fn flecs_query_docs_compile_test() {
         .scope_close()
         .build();
 
-    let game = world.entity().add(SimTime::id());
+    let game = stage.entity().add(SimTime::id());
 
     let q = world
         .query::<()>()
@@ -846,7 +844,7 @@ fn flecs_query_docs_compile_test() {
         p.y += v.y * st.value;
     });
 
-    let cfg = world.entity().add(SimConfig::id());
+    let cfg = stage.entity().add(SimConfig::id());
 
     let q = world
         .query::<(&SimConfig, &mut SimTime)>()
@@ -948,11 +946,11 @@ fn flecs_query_docs_compile_test() {
         .component::<Mass>()
         .add_trait::<(flecs::OnInstantiate, flecs::Inherit)>();
 
-    let base = world.entity().add(Mass::id());
+    let base = stage.entity().add(Mass::id());
 
-    let parent = world.entity().is_a(base); // inherits Mass
+    let parent = stage.entity().is_a(base); // inherits Mass
 
-    let child = world.entity().child_of(parent);
+    let child = stage.entity().child_of(parent);
 
     // Matches 'child', because parent inherits Mass from prefab
     let q = world
@@ -966,12 +964,12 @@ fn flecs_query_docs_compile_test() {
         .component::<Position>()
         .add_trait::<(flecs::OnInstantiate, flecs::Inherit)>();
 
-    let base = world.entity().add(Position::id());
+    let base = stage.entity().add(Position::id());
 
-    let inst = world.entity().is_a(base); // short for .add(flecs::IsA, base);
+    let inst = stage.entity().is_a(base); // short for .add(flecs::IsA, base);
 
     // The following two queries are the same:
-    let q1 = world.new_query::<&Position>();
+    let q1 = stage.new_query::<&Position>();
 
     let q2 = world
         .query::<&Position>()
@@ -980,18 +978,18 @@ fn flecs_query_docs_compile_test() {
         .up_id(flecs::IsA::ID)
         .build();
 
-    let parent = world.entity().add(Position::id());
+    let parent = stage.entity().add(Position::id());
 
-    let child = world.entity().child_of(parent); // short for .add((flecs::ChildOf::ID, base));
+    let child = stage.entity().child_of(parent); // short for .add((flecs::ChildOf::ID, base));
 
-    let q = world.query::<&Position>().term_at(0).up().build();
+    let q = stage.query::<&Position>().term_at(0).up().build();
 
     // Create a new traversable relationship
-    let contained_by = world.entity().add(id::<flecs::Traversable>());
+    let contained_by = stage.entity().add(id::<flecs::Traversable>());
 
-    let parent = world.entity().add(Position::id());
+    let parent = stage.entity().add(Position::id());
 
-    let child = world.entity().add((contained_by, parent));
+    let child = stage.entity().add((contained_by, parent));
 
     let q = world
         .query::<&Position>()
@@ -1047,7 +1045,7 @@ fn flecs_query_docs_compile_test() {
         .set_var("$Location")
         .build();
 
-    let earth = world.entity();
+    let earth = stage.entity();
 
     let location_var = q.find_var("$Location").unwrap();
 
@@ -1055,7 +1053,7 @@ fn flecs_query_docs_compile_test() {
         // iterate as usual
     });
 
-    let earth = world.entity();
+    let earth = stage.entity();
 
     q.iterable().set_var_expr("$Location", earth).each(|it| {
         // iterate as usual
@@ -1073,36 +1071,36 @@ fn flecs_query_docs_compile_test() {
     };
 
     // Register 'Movement' component and reflection data
-    world.component::<Movement>()
+    stage.component::<Movement>()
       .member("value", &Movement::value);
 
     // Create two entities for the direction
-    flecs::entity Left = world.entity();
-    flecs::entity Right = world.entity();
+    flecs::entity Left = stage.entity();
+    flecs::entity Right = stage.entity();
 
     // Create two entities with different directions
-    flecs::entity e1 = world.entity().set(Movement{ Left });
-    flecs::entity e2 = world.entity().set(Movement{ Right });
+    flecs::entity e1 = stage.entity().set(Movement{ Left });
+    flecs::entity e2 = stage.entity().set(Movement{ Right });
 
     // Create query that only matches e1
-    flecs::query<> q = world.query()
+    flecs::query<> q = stage.query()
       .with("Movement.value", Left)
       .build();
         */
 
     // Query used for change detection. Note that change detection is not enabled on
     // the query itself, but by calling change detection functions for the query.
-    let q_read = world.new_query::<&Position>();
+    let q_read = stage.new_query::<&Position>();
 
     // Query used to create changes
-    let q_write = world.new_query::<&mut Position>(); // defaults to inout
+    let q_write = stage.new_query::<&mut Position>(); // defaults to inout
 
     // Test if changes have occurred for anything matching the query. If this is the
     // first call to the function, it will enable change detection for the query.
     let changed = q_read.is_changed();
 
     // Setting a component will update the changed state
-    let e = world.entity().set(Position { x: 10.0, y: 20.0 });
+    let e = stage.entity().set(Position { x: 10.0, y: 20.0 });
 
     q_write.run(|mut it| {
         while it.next() {
@@ -1136,7 +1134,7 @@ fn flecs_query_docs_compile_test() {
         })
         .build();
 
-    let depth_id = world.component::<Depth>();
+    let depth_id = stage.component::<Depth>();
 
     let q = world
         .query::<&Position>()
@@ -1161,15 +1159,15 @@ fn flecs_query_docs_compile_test() {
     #[derive(Component)]
     struct Unit;
 
-    let unit = world.component::<Unit>();
-    let melee_unit = world.entity().is_a(Unit::id());
-    let ranged_unit = world.entity().is_a(Unit::id());
+    let unit = stage.component::<Unit>();
+    let melee_unit = stage.entity().is_a(Unit::id());
+    let ranged_unit = stage.entity().is_a(Unit::id());
 
-    let unit_01 = world.entity().add(melee_unit);
-    let unit_02 = world.entity().add(ranged_unit);
+    let unit_01 = stage.entity().add(melee_unit);
+    let unit_02 = stage.entity().add(ranged_unit);
 
     // Matches entities with Unit, MeleeUnit and RangedUnit
-    let q = world.query::<&Unit>();
+    let q = stage.query::<&Unit>();
 
     // Iterate as usual
 
@@ -1181,10 +1179,10 @@ fn flecs_query_docs_compile_test() {
         .component::<LocatedIn>()
         .add(id::<flecs::Transitive>());
 
-    let new_york = world.entity();
-    let manhattan = world.entity().add((LocatedIn::id(), new_york));
-    let central_park = world.entity().add((LocatedIn::id(), manhattan));
-    let bob = world.entity().add((LocatedIn::id(), central_park));
+    let new_york = stage.entity();
+    let manhattan = stage.entity().add((LocatedIn::id(), new_york));
+    let central_park = stage.entity().add((LocatedIn::id(), manhattan));
+    let bob = stage.entity().add((LocatedIn::id(), central_park));
 
     // Matches ManHattan, CentralPark, bob
     let q = world
@@ -1208,7 +1206,7 @@ fn flecs_query_docs_compile_test() {
     struct City;
 
     // Add City property to newyork
-    new_york.add(City::id());
+    new_york.mut_current_stage(stage).add(City::id());
 
     // Matches:
     //  - ManHattan (Place = newyork)
@@ -1223,11 +1221,11 @@ fn flecs_query_docs_compile_test() {
         .set_src("$Place")
         .build();
 
-    let tree = world.entity();
-    let oak = world.entity().is_a(tree);
+    let tree = stage.entity();
+    let oak = stage.entity().is_a(tree);
 
     // Matches Tree, Oak
-    let q = world.query::<()>().with((id::<flecs::IsA>(), tree)).build();
+    let q = stage.query::<()>().with((id::<flecs::IsA>(), tree)).build();
 
     // Iterate as usual
 }
@@ -2272,10 +2270,11 @@ fn flecs_docs_observers_compile_test() {
     // Observer is invoked as part of operation
     e.set(Position { x: 10.0, y: 20.0 });
 
-    world.defer_begin();
-    e.set(Position { x: 20.0, y: 30.0 });
+    let stage = world.stage(0);
+    e.mut_current_stage(stage)
+        .set(Position { x: 20.0, y: 30.0 });
     // Operation is delayed until here, observer is also invoked here
-    world.defer_end();
+    stage.merge();
 }
 
 fn flecs_docs_prefabs_compile_test() {
@@ -2603,7 +2602,7 @@ fn flecs_docs_component_traits_compile_test() {
     // Register component with trait. Optional, since this is the default behavior.
     world
         .component::<Mass>()
-        .add_trait::<(flecs::OnInstantiate, flecs::Override)>();
+        .add_trait::<(flecs::OnInstantiate, flecs::Copy)>();
 
     let base = world.entity().set(Mass { value: 100.0 });
     let inst = world.entity().is_a(base); // Mass is copied to inst
