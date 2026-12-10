@@ -31,27 +31,32 @@ static OS_API_HOOKS: LazyLock<Mutex<Option<Vec<OsApiHook>>>> =
 ///
 /// See also: [`add_init_hook`]
 pub fn ensure_initialized() {
-    let Some(hooks) = OS_API_HOOKS
-        .lock()
-        .expect("Internal OS API hook list lock should not be poisoned")
-        .take()
-    else {
-        // Already initialized
-        return;
-    };
+    // `call_once` makes every concurrent caller wait until initialization has
+    // finished: a thread creating its first world must not reach `ecs_init()`
+    // while another thread is still writing the global OS API.
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let Some(hooks) = OS_API_HOOKS
+            .lock()
+            .expect("Internal OS API hook list lock should not be poisoned")
+            .take()
+        else {
+            return;
+        };
 
-    let mut api = unsafe {
-        flecs_ecs::sys::ecs_os_set_api_defaults();
-        flecs_ecs::sys::ecs_os_get_api()
-    };
+        let mut api = unsafe {
+            flecs_ecs::sys::ecs_os_set_api_defaults();
+            flecs_ecs::sys::ecs_os_get_api()
+        };
 
-    for h in hooks {
-        (h.0)(&mut api);
-    }
+        for h in hooks {
+            (h.0)(&mut api);
+        }
 
-    unsafe {
-        flecs_ecs::sys::ecs_os_set_api(&mut api as *mut _);
-    };
+        unsafe {
+            flecs_ecs::sys::ecs_os_set_api(&mut api as *mut _);
+        };
+    });
 }
 
 /// Add a hook for modifying the Flecs OS API structure,
