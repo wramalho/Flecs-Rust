@@ -38,7 +38,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [macos-15, ubuntu-22.04, windows-2022]
+        # Linux only: the fork targets Linux; other OSes are left to upstream.
+        os: [ubuntu-22.04]
     name: cargo clippy + test (1.97)
     steps:
       - uses: actions/checkout@v6
@@ -92,25 +93,6 @@ jobs:
         run: cargo install --locked cargo-make cargo-hack
       - name: run cargo-make hack-each-feature
         run: cargo make hack-each-feature
-
-  build-ios:
-    runs-on: macos-latest
-    name: cargo build + clippy (iOS, 1.97)
-    env:
-      RUSTFLAGS: -Dwarnings
-      IPHONEOS_DEPLOYMENT_TARGET: "15.0"
-    steps:
-      - uses: actions/checkout@v6
-      - name: install MSRV toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_MIN_VER }}
-          components: clippy
-          targets: aarch64-apple-ios
-      - name: cargo build
-        run: cargo build --target aarch64-apple-ios --all-targets --workspace
-      - name: cargo clippy
-        run: cargo clippy --target aarch64-apple-ios --all-targets --workspace
 
   build-musl:
     runs-on: ubuntu-latest
