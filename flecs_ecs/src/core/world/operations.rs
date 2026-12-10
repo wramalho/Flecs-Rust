@@ -446,7 +446,7 @@ impl World {
     /// * [`World::defer_resume()`]
     /// * [`World::is_deferred()`]
     pub fn defer_begin(&self) -> bool {
-        unsafe { sys::ecs_defer_begin(self.raw_world.as_ptr()) }
+        unsafe { sys::ecs_rust_defer_begin(self.raw_world.as_ptr()) }
     }
 
     /// Ends a block of operations to defer.
@@ -471,7 +471,7 @@ impl World {
     /// * [`World::defer_resume()`]
     /// * [`World::is_deferred()`]
     pub fn defer_end(&self) -> bool {
-        unsafe { sys::ecs_defer_end(self.raw_world.as_ptr()) }
+        unsafe { sys::ecs_rust_defer_end(self.raw_world.as_ptr()) }
     }
 
     /// Test whether deferring is enabled.
@@ -506,13 +506,13 @@ impl World {
     /// * [`World::defer_suspend()`]
     /// * [`World::defer_resume()`]
     pub fn is_deferred(&self) -> bool {
-        unsafe { sys::ecs_is_deferred(self.raw_world.as_ptr()) }
+        unsafe { sys::ecs_rust_is_deferred(self.raw_world.as_ptr()) }
     }
 
     /// Test if deferring is suspended for the current stage
     /// (see [`World::defer_suspend()`]).
     pub fn is_defer_suspended(&self) -> bool {
-        unsafe { sys::ecs_is_defer_suspended(self.raw_world.as_ptr()) }
+        unsafe { sys::ecs_rust_is_defer_suspended(self.raw_world.as_ptr()) }
     }
 
     /// Defers all operations executed in the passed-in closure.
@@ -539,11 +539,11 @@ impl World {
     /// * [`World::is_deferred()`]
     pub fn defer<T>(&self, func: impl FnOnce() -> T) -> T {
         unsafe {
-            sys::ecs_defer_begin(self.raw_world.as_ptr());
+            sys::ecs_rust_defer_begin(self.raw_world.as_ptr());
         }
         let result = func();
         unsafe {
-            sys::ecs_defer_end(self.raw_world.as_ptr());
+            sys::ecs_rust_defer_end(self.raw_world.as_ptr());
         }
         result
     }
@@ -566,7 +566,7 @@ impl World {
     /// * [`World::is_deferred()`]
     pub fn defer_suspend(&self) {
         unsafe {
-            sys::ecs_defer_suspend(self.raw_world.as_ptr());
+            sys::ecs_rust_defer_suspend(self.raw_world.as_ptr());
         }
     }
 
@@ -581,7 +581,7 @@ impl World {
     /// * [`World::is_deferred()`]
     pub fn defer_resume(&self) {
         unsafe {
-            sys::ecs_defer_resume(self.raw_world.as_ptr());
+            sys::ecs_rust_defer_resume(self.raw_world.as_ptr());
         }
     }
 
@@ -1878,12 +1878,12 @@ impl World {
     pub fn with(&self, id: impl IntoId, mut func: impl FnMut()) {
         // SAFETY: raw_world is a valid, live world pointer.
         let prev: sys::ecs_id_t =
-            unsafe { sys::ecs_set_with(self.raw_world.as_ptr(), *id.into_id(self)) };
+            unsafe { sys::ecs_rust_set_with(self.raw_world.as_ptr(), *id.into_id(self)) };
         func();
         // SAFETY: raw_world is still the same valid world pointer; prev is the value
         // ecs_set_with returned above, restoring the previous with-id.
         unsafe {
-            sys::ecs_set_with(self.raw_world.as_ptr(), prev);
+            sys::ecs_rust_set_with(self.raw_world.as_ptr(), prev);
         }
     }
 

@@ -3040,45 +3040,6 @@ fn child_of_w_type() {
 }
 
 #[test]
-fn slot_of() {
-    let world = World::new();
-
-    let base = world.prefab();
-    let base_child = world.prefab().child_of(base).slot_of(base);
-
-    assert!(base_child.has((*flecs::SlotOf, base)));
-
-    let inst = world.entity().is_a(base);
-    assert!(inst.has((base_child, *flecs::Wildcard)));
-}
-
-#[test]
-fn slot_of_w_type() {
-    let world = World::new();
-
-    let base = world.prefab_type::<Parent>();
-    let base_child = world.prefab().child_of(base).slot_of(Parent::id());
-
-    assert!(base_child.has((*flecs::SlotOf, base)));
-
-    let inst = world.entity().is_a(base);
-    assert!(inst.has((base_child, *flecs::Wildcard)));
-}
-
-#[test]
-fn slot() {
-    let world = World::new();
-
-    let base = world.prefab();
-    let base_child = world.prefab().child_of(base).slot();
-
-    assert!(base_child.has((*flecs::SlotOf, base)));
-
-    let inst = world.entity().is_a(base);
-    assert!(inst.has((base_child, *flecs::Wildcard)));
-}
-
-#[test]
 fn id_get_entity() {
     let world = World::new();
 
@@ -3317,8 +3278,7 @@ fn prefab_hierarchy_w_types() {
     let turret = world.prefab_type::<Turret>();
     let turret_base = world
         .prefab_type::<Base>()
-        .child_of(Turret::id())
-        .slot_of(Turret::id());
+        .child_of(Turret::id());
 
     assert!(turret.is_valid());
     assert!(turret_base.is_valid());
@@ -3334,12 +3294,10 @@ fn prefab_hierarchy_w_types() {
     let railgun_base = railgun.lookup_recursive("Base");
     let railgun_head = world
         .prefab_type::<Head>()
-        .child_of(Railgun::id())
-        .slot_of(Railgun::id());
+        .child_of(Railgun::id());
     let railgun_beam = world
         .prefab_type::<Beam>()
-        .child_of(Railgun::id())
-        .slot_of(Railgun::id());
+        .child_of(Railgun::id());
 
     assert!(railgun.is_valid());
     assert!(railgun_base.is_valid());
@@ -3366,8 +3324,7 @@ fn prefab_hierarchy_w_root_types() {
     let turret = world.prefab_type::<Turret>();
     let turret_base = world
         .prefab_type::<Base>()
-        .child_of(Turret::id())
-        .slot_of(Turret::id());
+        .child_of(Turret::id());
 
     assert!(turret.is_valid());
     assert!(turret_base.is_valid());

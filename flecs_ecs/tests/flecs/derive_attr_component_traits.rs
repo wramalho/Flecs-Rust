@@ -140,7 +140,7 @@ mod component_traits_attributes {
         assert!(c.has((flecs::OneOf, self::Group)));
 
         let c = world.component::<TOnInstOverride>();
-        assert!(c.has((flecs::OnInstantiate, flecs::Override)));
+        assert!(c.has((flecs::OnInstantiate, flecs::Copy)));
         let c = world.component::<TOnInstInherit>();
         assert!(c.has((flecs::OnInstantiate, flecs::Inherit)));
         let c = world.component::<TOnInstDontInherit>();

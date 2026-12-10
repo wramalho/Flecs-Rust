@@ -20,6 +20,7 @@ mod bindings;
 #[path = "bindings_release.rs"]
 mod bindings;
 mod extensions;
+pub use extensions::{ecs_record_find, flecs_components_get_any, iter_world};
 mod mbindings;
 
 pub use bindings::*;

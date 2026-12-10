@@ -73,6 +73,7 @@ where
         hooks,
         component: 0,
         name: core::ptr::null(),
+        refcount: 0,
     };
     type_info
 }
@@ -116,6 +117,7 @@ pub(crate) fn external_create_type_info<T: 'static>() -> flecs_ecs_sys::ecs_type
         hooks,
         component: 0,
         name: core::ptr::null(),
+        refcount: 0,
     };
     type_info
 }

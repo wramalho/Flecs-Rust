@@ -7,7 +7,7 @@ use core::{
 use crate::sys;
 use flecs_ecs::core::*;
 use flecs_ecs_derive::extern_abi;
-use sys::ecs_get_with;
+use sys::ecs_rust_get_with as ecs_get_with;
 
 #[cfg(feature = "std")]
 extern crate std;
@@ -2736,7 +2736,7 @@ impl EntityView<'_> {
             let empty = &mut *(empty as *mut Func);
 
             // SAFETY: iter's world and table pointers are valid for the duration of the callback.
-            let _table_lock = TableLockGuard::lock((*iter).stage, (*iter).table);
+            let _table_lock = TableLockGuard::lock(sys::iter_world(&*iter), (*iter).table);
 
             // Entity observers match on a non-$this source, so iter.count is
             // 0; invoke once per event instead of once per table row.
@@ -2760,11 +2760,11 @@ impl EntityView<'_> {
             let empty = &mut *(empty as *mut Func);
 
             // SAFETY: iter's world and table pointers are valid for the duration of the callback.
-            let _table_lock = TableLockGuard::lock((*iter).stage, (*iter).table);
+            let _table_lock = TableLockGuard::lock(sys::iter_world(&*iter), (*iter).table);
 
             // Entity observers match on a non-$this source, so iter.count is
             // 0; invoke once per event instead of once per table row.
-            let world = WorldRef::from_ptr((*iter).stage);
+            let world = WorldRef::from_ptr(sys::iter_world(&*iter));
             empty(&mut EntityView::new_from(
                 world,
                 sys::ecs_field_src(iter, 0),
@@ -2788,7 +2788,7 @@ impl EntityView<'_> {
             let empty = &mut *(empty as *mut Func);
 
             // SAFETY: iter's world and table pointers are valid for the duration of the callback.
-            let _table_lock = TableLockGuard::lock((*iter).stage, (*iter).table);
+            let _table_lock = TableLockGuard::lock(sys::iter_world(&*iter), (*iter).table);
 
             // Entity observers match on a non-$this source, so iter.count is
             // 0; invoke once per event instead of once per table row.
@@ -2814,13 +2814,13 @@ impl EntityView<'_> {
             let empty = &mut *(empty as *mut Func);
 
             // SAFETY: iter's world and table pointers are valid for the duration of the callback.
-            let _table_lock = TableLockGuard::lock((*iter).stage, (*iter).table);
+            let _table_lock = TableLockGuard::lock(sys::iter_world(&*iter), (*iter).table);
 
             // Entity observers match on a non-$this source, so iter.count is
             // 0; invoke once per event instead of once per table row.
             let data = (*iter).param as *mut C;
             let data_ref = &mut *data;
-            let world = WorldRef::from_ptr((*iter).stage);
+            let world = WorldRef::from_ptr(sys::iter_world(&*iter));
             empty(
                 &mut EntityView::new_from(world, sys::ecs_field_src(iter, 0)),
                 data_ref,

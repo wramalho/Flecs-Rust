@@ -402,3 +402,26 @@ pub unsafe fn ecs_record_find(
     }
     unsafe { crate::flecs_entities_get(crate::ecs_get_world(world as *const _) as *const _, entity) }
 }
+
+/// `flecs_components_get()` for a world *or stage* handle. Flecs 4.2 hands
+/// observers and systems a stage, while `flecs_components_get` requires the
+/// actual world.
+///
+/// # Safety
+/// `world` must be a valid world or stage pointer.
+#[inline]
+pub unsafe fn flecs_components_get_any(
+    world: *const crate::ecs_world_t,
+    id: crate::ecs_id_t,
+) -> *mut crate::ecs_component_record_t {
+    unsafe { crate::flecs_components_get(crate::ecs_get_world(world as *const _) as *const _, id) }
+}
+
+/// World handle to expose to code running inside an iterator callback, with
+/// Flecs 4.1 semantics (see `ecs_rust_iter_world`).
+#[inline]
+pub fn iter_world(it: &crate::ecs_iter_t) -> *mut crate::ecs_world_t {
+    // SAFETY: `it` is a valid iterator; the function only reads its world and
+    // stage pointers.
+    unsafe { crate::ecs_rust_iter_world(it) }
+}

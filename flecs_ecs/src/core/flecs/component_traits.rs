@@ -533,7 +533,7 @@ impl_component_trait!(OneOf, ECS_ONE_OF);
 ///
 /// | Target | Description |
 /// |--------|-------------|
-/// | [`Override`] | Copy component from base to instance (default) |
+/// | [`Copy`] | Copy component from base to instance (default) |
 /// | [`Inherit`] | Inherit component from base |
 /// | [`DontInherit`] | Don't inherit (and don't copy) component from base |
 pub mod on_instantiate {
@@ -544,13 +544,13 @@ pub mod on_instantiate {
     ///
     /// By default, when an entity is instantiated, the components from the base entity (the `IsA` target) are copied
     /// to the instance. This behavior can be modified with the `OnInstantiate` trait, which can be used as pair in
-    /// combination with three targets: [`Override`], [`Inherit`], or [`DontInherit`].
+    /// combination with three targets: [`Copy`], [`Inherit`], or [`DontInherit`].
     #[derive(Debug, Default, Clone)]
     pub struct OnInstantiate;
 
     impl_component_trait!(OnInstantiate, ECS_ON_INSTANTIATE);
 
-    /// The default behavior for `OnInstantiate` is `Override`, which means that the component is copied to the
+    /// The default behavior for `OnInstantiate` is `Copy`, which means that the component is copied to the
     /// instance. This means that after instantiation, the instance has an owned copy for the component that masks
     /// the base component (the "override").
     ///
@@ -569,7 +569,7 @@ pub mod on_instantiate {
     /// // Register component with trait. Optional, since this is the default behavior.
     /// world
     ///     .component::<Mass>()
-    ///     .add_trait::<(flecs::OnInstantiate, flecs::Override)>();
+    ///     .add_trait::<(flecs::OnInstantiate, flecs::Copy)>();
     ///
     /// let base = world.entity().set(Mass { value: 100.0 });
     /// let inst = world.entity().is_a(base); // Mass is copied to inst
@@ -578,16 +578,20 @@ pub mod on_instantiate {
     /// assert!(base.cloned::<&Mass>() == inst.cloned::<&Mass>());
     /// ```
     #[derive(Debug, Default, Clone)]
-    pub struct Override;
+    pub struct Copy;
 
-    impl_component_trait!(Override, ECS_OVERRIDE);
+    impl_component_trait!(Copy, ECS_COPY);
+
+    /// Renamed to [`Copy`] in Flecs 4.2 (same behavior).
+    #[deprecated(note = "renamed to `flecs::Copy` in Flecs 4.2")]
+    pub type Override = Copy;
 
     /// Components with the `Inherit` trait are inherited from a base entity (the `IsA` target) on instantiation.
     /// Inherited components are not copied to the instance, and are only stored once in memory. Operations such as
     /// `get` and `has`, and queries will automatically lookup inheritable components by following the `IsA` relationship.
     ///
     /// Inheritable components can be overridden manually by adding the component to the instance. This results in
-    /// the same behavior as the `Override` trait, where the component is copied from the base entity.
+    /// the same behavior as the `Copy` trait, where the component is copied from the base entity.
     ///
     /// # Example
     /// ```

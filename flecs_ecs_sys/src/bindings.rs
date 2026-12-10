@@ -2544,6 +2544,8 @@ unsafe extern "C-unwind" {
 #[derive(Debug, Copy, Clone)]
 pub struct ecs_suspend_readonly_state_t {
     pub is_readonly: bool,
+    #[doc = "\\[flecs-rust\\] saved world defer depth"]
+    pub rust_defer: i32,
     pub scope: ecs_entity_t,
 }
 unsafe extern "C-unwind" {
@@ -10060,6 +10062,36 @@ unsafe extern "C-unwind" {
 }
 unsafe extern "C-unwind" {
     pub fn ecs_rust_sizeof_ecs_stack_cursor_t() -> usize;
+}
+unsafe extern "C-unwind" {
+    #[doc = "\\[flecs-rust\\] World defer mode (removed from the Flecs 4.2 core). While the\n world is deferred, operations passed the world are queued on stage 0 and\n flushed by the outermost ecs_rust_defer_end(). Stages always queue; for them\n begin/end are no-ops that return false."]
+    pub fn ecs_rust_defer_begin(world: *mut ecs_world_t) -> bool;
+}
+unsafe extern "C-unwind" {
+    pub fn ecs_rust_defer_end(world: *mut ecs_world_t) -> bool;
+}
+unsafe extern "C-unwind" {
+    pub fn ecs_rust_is_deferred(world: *const ecs_world_t) -> bool;
+}
+unsafe extern "C-unwind" {
+    pub fn ecs_rust_is_defer_suspended(world: *const ecs_world_t) -> bool;
+}
+unsafe extern "C-unwind" {
+    pub fn ecs_rust_defer_suspend(world: *mut ecs_world_t);
+}
+unsafe extern "C-unwind" {
+    pub fn ecs_rust_defer_resume(world: *mut ecs_world_t);
+}
+unsafe extern "C-unwind" {
+    #[doc = "\\[flecs-rust\\] Id that ecs_entity_init() adds to new entities (Rust\n World::with / EntityView::with). Returns the previous id."]
+    pub fn ecs_rust_set_with(world: *mut ecs_world_t, id: ecs_id_t) -> ecs_id_t;
+}
+unsafe extern "C-unwind" {
+    pub fn ecs_rust_get_with(world: *const ecs_world_t) -> ecs_id_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "\\[flecs-rust\\] World handle to expose to iterator callbacks (Flecs 4.1\n semantics): the stage while readonly or on a non-main stage, otherwise the\n actual world."]
+    pub fn ecs_rust_iter_world(it: *const ecs_iter_t) -> *mut ecs_world_t;
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

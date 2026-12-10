@@ -5295,6 +5295,7 @@ char* flecs_to_snake_case(
  */
 typedef struct ecs_suspend_readonly_state_t {
     bool is_readonly;
+    int32_t rust_defer; /* [flecs-rust] saved world defer depth */
     ecs_entity_t scope;
 } ecs_suspend_readonly_state_t;
 

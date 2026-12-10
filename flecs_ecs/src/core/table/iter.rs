@@ -1,6 +1,6 @@
 //! Iterators used to iterate over tables and table rows in [`Query`], [`System`][crate::addons::system::System] and [`Observer`].
 use core::marker::PhantomData;
-use core::{ffi::CStr, ffi::c_void, ptr::NonNull};
+use core::{ffi::c_void, ptr::NonNull};
 
 use crate::core::*;
 use crate::sys;
@@ -471,12 +471,6 @@ where
         self.iter.term_index
     }
 
-    /// Convert current iterator result to string
-    pub fn to_str(&self) -> &'a CStr {
-        let c_str = unsafe { sys::ecs_iter_str(self.iter) };
-        ecs_assert!(!c_str.is_null(), FlecsErrorCode::InvalidParameter);
-        unsafe { CStr::from_ptr(c_str) }
-    }
 
     #[inline(always)]
     #[allow(clippy::extra_unused_type_parameters)] //release build clippy warning
@@ -2147,7 +2141,7 @@ where
                 unsafe { (*tr).hdr.cr }
             } else {
                 let comp_id = unsafe { *self.iter.ids.add(index as usize) };
-                unsafe { sys::flecs_components_get(world_ref.raw_world.as_ptr(), comp_id) }
+                unsafe { sys::flecs_components_get_any(world_ref.raw_world.as_ptr(), comp_id) }
             };
 
             FieldAt::<T::UnderlyingType>::new(component_ref, world_ref, unsafe {
@@ -2196,7 +2190,7 @@ where
                 unsafe { (*tr).hdr.cr }
             } else {
                 let comp_id = unsafe { *self.iter.ids.add(index as usize) };
-                unsafe { sys::flecs_components_get(world_ref.raw_world.as_ptr(), comp_id) }
+                unsafe { sys::flecs_components_get_any(world_ref.raw_world.as_ptr(), comp_id) }
             };
 
             Some(FieldAt::<T::UnderlyingType>::new(
@@ -2244,7 +2238,7 @@ where
                 unsafe { (*tr).hdr.cr }
             } else {
                 let comp_id = unsafe { *self.iter.ids.add(index as usize) };
-                unsafe { sys::flecs_components_get(world_ref.raw_world.as_ptr(), comp_id) }
+                unsafe { sys::flecs_components_get_any(world_ref.raw_world.as_ptr(), comp_id) }
             };
 
             FieldAtMut::<T::UnderlyingType>::new(component_ref, world_ref, unsafe {
@@ -2293,7 +2287,7 @@ where
                 unsafe { (*tr).hdr.cr }
             } else {
                 let comp_id = unsafe { *self.iter.ids.add(index as usize) };
-                unsafe { sys::flecs_components_get(world_ref.raw_world.as_ptr(), comp_id) }
+                unsafe { sys::flecs_components_get_any(world_ref.raw_world.as_ptr(), comp_id) }
             };
 
             Some(FieldAtMut::<T::UnderlyingType>::new(
@@ -2389,7 +2383,7 @@ where
             );
             let target = EntityView::new_from(
                 self.world(),
-                ecs_second(id, unsafe { WorldRef::from_ptr(self.iter.stage) }),
+                ecs_second(id, unsafe { WorldRef::from_ptr(sys::iter_world(&self.iter)) }),
             );
             func(target);
             i += 1;
@@ -2402,7 +2396,7 @@ where
             #[cfg(any(debug_assertions, feature = "flecs_force_enable_ecs_asserts"))]
             if self.iter.flags & sys::EcsIterIsValid != 0 && !self.iter.table.is_null() {
                 unsafe {
-                    sys::ecs_table_unlock(self.iter.stage, self.iter.table);
+                    sys::ecs_table_unlock(sys::iter_world(&self.iter), self.iter.table);
                 };
             }
         }
@@ -2426,7 +2420,7 @@ where
             {
                 if result && !self.iter.table.is_null() {
                     unsafe {
-                        sys::ecs_table_lock(self.iter.stage, self.iter.table);
+                        sys::ecs_table_lock(sys::iter_world(&self.iter), self.iter.table);
                     };
                 }
             }
@@ -2477,7 +2471,7 @@ where
         #[cfg(any(debug_assertions, feature = "flecs_force_enable_ecs_asserts"))]
         if self.iter.flags & sys::EcsIterIsValid != 0 && !self.iter.table.is_null() {
             unsafe {
-                sys::ecs_table_unlock(self.iter.stage, self.iter.table);
+                sys::ecs_table_unlock(sys::iter_world(&self.iter), self.iter.table);
             };
         }
 

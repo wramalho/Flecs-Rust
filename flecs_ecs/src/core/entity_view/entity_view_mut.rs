@@ -295,26 +295,6 @@ impl<'a> EntityView<'a> {
         self.depends_on(enum_value.id_variant(world))
     }
 
-    /// Shortcut for `add_id((flecs::SlotOf::ID, entity))`.
-    ///
-    /// # Arguments
-    ///
-    /// * `second`: The second element of the pair.
-    pub fn slot_of(self, second: impl IntoEntity) -> Self {
-        // SAFETY: SlotOf is a builtin tag relationship (PairIsTag), so the pair adds no component data.
-        unsafe { self.add_id_unchecked((ECS_SLOT_OF, second.into_entity(self.world))) }
-    }
-
-    /// Shortcut for `add_id((flecs::SlotOf::ID, target(ChildOf)))`.
-    pub fn slot(self) -> Self {
-        ecs_assert!(
-            self.target(flecs::ChildOf::ID, 0).is_some(),
-            FlecsErrorCode::InvalidParameter,
-            "add ChildOf pair before using slot()"
-        );
-        let id = self.target(ECS_CHILD_OF, 0);
-        self.slot_of(id.expect("ChildOf pair not found"))
-    }
 
     /// Mark id for auto-overriding.
     ///
@@ -1007,7 +987,7 @@ impl<'a> EntityView<'a> {
         // with id even if `func` unwinds.
         let _guard = RestoreWithGuard {
             world,
-            prev: unsafe { sys::ecs_set_with(world, *self.id) },
+            prev: unsafe { sys::ecs_rust_set_with(world, *self.id) },
         };
         func();
         self
@@ -1027,7 +1007,7 @@ impl<'a> EntityView<'a> {
         // with id even if `func` unwinds.
         let _guard = RestoreWithGuard {
             world,
-            prev: unsafe { sys::ecs_set_with(world, pair) },
+            prev: unsafe { sys::ecs_rust_set_with(world, pair) },
         };
         func();
         self
@@ -1047,7 +1027,7 @@ impl<'a> EntityView<'a> {
         // with id even if `func` unwinds.
         let _guard = RestoreWithGuard {
             world,
-            prev: unsafe { sys::ecs_set_with(world, pair) },
+            prev: unsafe { sys::ecs_rust_set_with(world, pair) },
         };
         func();
         self
@@ -1227,7 +1207,7 @@ impl Drop for RestoreWithGuard {
         // SAFETY: `world` is a live world pointer captured from the `WorldRef` of the
         // function that created this guard, which is still borrowed for 'a.
         unsafe {
-            sys::ecs_set_with(self.world, self.prev);
+            sys::ecs_rust_set_with(self.world, self.prev);
         }
     }
 }
