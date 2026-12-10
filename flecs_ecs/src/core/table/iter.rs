@@ -57,7 +57,7 @@ where
 
     /// Actual world. Never points to a stage.
     pub fn real_world(&self) -> WorldRef<'a> {
-        unsafe { WorldRef::from_ptr(self.iter.real_world) }
+        unsafe { WorldRef::from_ptr(self.iter.world) }
     }
 
     /// Returns the raw flecs iterator pointer for direct C API interop.
@@ -2389,7 +2389,7 @@ where
             );
             let target = EntityView::new_from(
                 self.world(),
-                ecs_second(id, unsafe { WorldRef::from_ptr(self.iter.world) }),
+                ecs_second(id, unsafe { WorldRef::from_ptr(self.iter.stage) }),
             );
             func(target);
             i += 1;
@@ -2402,7 +2402,7 @@ where
             #[cfg(any(debug_assertions, feature = "flecs_force_enable_ecs_asserts"))]
             if self.iter.flags & sys::EcsIterIsValid != 0 && !self.iter.table.is_null() {
                 unsafe {
-                    sys::ecs_table_unlock(self.iter.world, self.iter.table);
+                    sys::ecs_table_unlock(self.iter.stage, self.iter.table);
                 };
             }
         }
@@ -2426,7 +2426,7 @@ where
             {
                 if result && !self.iter.table.is_null() {
                     unsafe {
-                        sys::ecs_table_lock(self.iter.world, self.iter.table);
+                        sys::ecs_table_lock(self.iter.stage, self.iter.table);
                     };
                 }
             }
@@ -2477,7 +2477,7 @@ where
         #[cfg(any(debug_assertions, feature = "flecs_force_enable_ecs_asserts"))]
         if self.iter.flags & sys::EcsIterIsValid != 0 && !self.iter.table.is_null() {
             unsafe {
-                sys::ecs_table_unlock(self.iter.world, self.iter.table);
+                sys::ecs_table_unlock(self.iter.stage, self.iter.table);
             };
         }
 

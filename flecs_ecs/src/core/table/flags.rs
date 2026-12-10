@@ -106,7 +106,7 @@ bitflags::bitflags! {
         /// Table has sparse components (stored outside the table).
         const HasSparse = sys::EcsTableHasSparse;
         /// Table has components with the `DontFragment` trait.
-        const HasDontFragment = sys::EcsTableHasDontFragment;
+        const HasDontFragment = sys::EcsTableEdgeDontFragment;
         /// Table overrides the `DontFragment` behavior.
         const OverrideDontFragment = sys::EcsTableOverrideDontFragment;
         /// Table has traversable relationships.
