@@ -19,11 +19,20 @@ use alloc::{borrow::ToOwned, string::String};
 #[repr(C)]
 pub struct Script<'a> {
     script: *mut sys::ecs_script_t,
+    /// Number of [`ScriptTask`][super::ScriptTask]s that still point to `script`.
+    #[cfg(feature = "flecs_script_async")]
+    live_tasks: core::cell::Cell<u32>,
     _phantom: core::marker::PhantomData<&'a ()>,
 }
 
 impl Drop for Script<'_> {
     fn drop(&mut self) {
+        // Tasks borrow the script, so one can only still exist here if it was
+        // leaked (`mem::forget`). It points into the script: leak that too.
+        #[cfg(feature = "flecs_script_async")]
+        if self.live_tasks.get() != 0 {
+            return;
+        }
         if !self.script.is_null() {
             unsafe { sys::ecs_script_free(self.script) }
         }
@@ -31,6 +40,18 @@ impl Drop for Script<'_> {
 }
 
 impl<'a> Script<'a> {
+    /// Returns the raw `ecs_script_t` pointer, for the async task API.
+    #[cfg(feature = "flecs_script_async")]
+    pub(super) fn raw_ptr(&self) -> *mut sys::ecs_script_t {
+        self.script
+    }
+
+    /// Number of tasks that still point to this script.
+    #[cfg(feature = "flecs_script_async")]
+    pub(super) fn live_tasks(&self) -> &core::cell::Cell<u32> {
+        &self.live_tasks
+    }
+
     /// Parses and creates new script dynamically.
     /// This operation parses a script and returns a script object upon success.
     ///  To run the script, call `eval()`.
@@ -79,6 +100,8 @@ impl<'a> Script<'a> {
         } else {
             Some(Script {
                 script: ptr,
+                #[cfg(feature = "flecs_script_async")]
+                live_tasks: core::cell::Cell::new(0),
                 _phantom: core::marker::PhantomData::<&'a ()>,
             })
         }

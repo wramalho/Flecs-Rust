@@ -54,3 +54,11 @@ FLECS_API size_t ecs_rust_sizeof_ecs_map_t(void);
 FLECS_API size_t ecs_rust_sizeof_ecs_map_iter_t(void);
 FLECS_API size_t ecs_rust_sizeof_ecs_stack_t(void);
 FLECS_API size_t ecs_rust_sizeof_ecs_stack_cursor_t(void);
+
+#ifdef FLECS_SCRIPT_ASYNC
+/* Number of scheduled async block tasks. Lets the Rust ProgressTasks system skip
+ * the process-wide script lock in worlds that have none. */
+FLECS_API
+int32_t ecs_rust_script_async_task_count(
+    const ecs_world_t *world);
+#endif

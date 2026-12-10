@@ -402,3 +402,13 @@ size_t ecs_rust_sizeof_ecs_stack_t(void) {
 size_t ecs_rust_sizeof_ecs_stack_cursor_t(void) {
     return sizeof(ecs_stack_cursor_t);
 }
+
+#ifdef FLECS_SCRIPT_ASYNC
+int32_t ecs_rust_script_async_task_count(
+    const ecs_world_t *world)
+{
+    world = ecs_get_world(world);
+    const ecs_script_runtime_t *rt = world->stages[0]->runtime;
+    return rt ? ecs_vec_count(&rt->async_tasks) : 0;
+}
+#endif

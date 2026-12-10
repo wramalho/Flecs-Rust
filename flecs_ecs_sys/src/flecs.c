@@ -51046,6 +51046,10 @@ bool flecs_script_type_is_skipped_var(
 
 struct ecs_script_future_t {
     ecs_entity_t type;
+    /* [flecs-rust] Copied when the future is created, so that resolving and
+     * releasing it never reads the world: both are documented as threadsafe,
+     * and the last reference may outlive the world. */
+    ecs_type_info_t type_info;
     ecs_value_t value;
     char *error;
     ecs_entity_t error_id;
@@ -93784,6 +93788,9 @@ struct ecs_script_task_t {
     bool is_async_block;
     bool retains_script;
     bool free_pending;
+
+    /* [flecs-rust] Type info of variables, see flecs_script_task_claim_types */
+    ecs_vec_t claimed_types; /* vec<const ecs_type_info_t*> */
 };
 
 static void flecs_script_future_lock(
@@ -93829,6 +93836,10 @@ ecs_script_future_t* flecs_script_future_launch(
 {
     ecs_script_future_t *future = ecs_os_calloc_t(ecs_script_future_t);
     future->type = type;
+    const ecs_type_info_t *ti = flecs_value_type_info(world, type);
+    if (ti) {
+        future->type_info = *ti; /* [flecs-rust] */
+    }
     future->cancel = calldata->async_cancel;
     future->function_ctx = (ecs_function_ctx_t){
         .world = world,
@@ -93944,7 +93955,9 @@ void ecs_script_future_release(
     }
 
     if (future->value.ptr) {
-        ecs_value_fini(future->function_ctx.world, &future->value);
+        /* [flecs-rust] don't access the world */
+        flecs_type_info_dtor(future->value.ptr, 1, &future->type_info);
+        ecs_os_free(future->value.ptr);
     }
 
     ecs_os_free(future->error);
@@ -93974,9 +93987,10 @@ int ecs_script_future_resolve(
         goto error;
     }
 
-    future->value = ecs_value_new(future->function_ctx.world, future->type);
-    ecs_ptr_copy(future->function_ctx.world, future->type,
-        future->value.ptr, value->ptr);
+    /* [flecs-rust] don't access the world */
+    future->value.type = future->type;
+    future->value.ptr = flecs_value_alloc(&future->type_info);
+    flecs_type_info_copy(future->value.ptr, value->ptr, 1, &future->type_info);
     future->status = EcsScriptFutureResolved;
     flecs_script_future_unlock(future);
     return 0;
@@ -94269,6 +94283,77 @@ bool flecs_script_try_catch(
     return true;
 }
 
+/* [flecs-rust] While a task is suspended the application can delete the types of
+ * its variables and the entities whose scopes it is in. Keep the type info alive
+ * until the variables are freed, and don't resume when anything is gone. */
+static void flecs_script_task_claim_types(
+    ecs_script_task_t *task)
+{
+    const ecs_script_vars_t *vars = task->v->vars;
+    for (; vars; vars = vars->parent) {
+        int32_t i, count = ecs_vec_count(&vars->vars);
+        const ecs_script_var_t *array = ecs_vec_first(&vars->vars);
+        for (i = 0; i < count; i ++) {
+            const ecs_type_info_t *ti = array[i].type_info;
+            if (!ti || !array[i].owned) {
+                continue;
+            }
+
+            int32_t t, type_count = ecs_vec_count(&task->claimed_types);
+            const ecs_type_info_t **types = ecs_vec_first(&task->claimed_types);
+            for (t = 0; t < type_count; t ++) {
+                if (types[t] == ti) {
+                    break;
+                }
+            }
+
+            if (t == type_count) {
+                flecs_type_info_claim(ti);
+                ecs_vec_append_t(NULL, &task->claimed_types,
+                    const ecs_type_info_t*)[0] = ti;
+            }
+        }
+    }
+}
+
+static void flecs_script_task_release_types(
+    ecs_script_task_t *task)
+{
+    int32_t i, count = ecs_vec_count(&task->claimed_types);
+    const ecs_type_info_t **types = ecs_vec_first(&task->claimed_types);
+    for (i = 0; i < count; i ++) {
+        flecs_type_info_release(types[i]);
+    }
+
+    ecs_vec_fini_t(NULL, &task->claimed_types, const ecs_type_info_t*);
+}
+
+static bool flecs_script_task_can_resume(
+    ecs_script_task_t *task)
+{
+    const ecs_world_t *world = ecs_get_world(task->v->world);
+    int32_t i, count = ecs_vec_count(&task->claimed_types);
+    const ecs_type_info_t **types = ecs_vec_first(&task->claimed_types);
+    for (i = 0; i < count; i ++) {
+        if (ecs_map_get_deref(&world->type_info, ecs_type_info_t,
+            types[i]->component) != types[i])
+        {
+            ecs_err("cannot resume script task: the type of a variable was deleted");
+            return false;
+        }
+    }
+
+    const flecs_script_entity_state_t *e = task->v->entity;
+    for (; e; e = e->prev_entity) {
+        if (e->eval && !ecs_is_alive(world, e->eval)) {
+            ecs_err("cannot resume script task: an entity it is in was deleted");
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static void flecs_script_task_push_this(
     ecs_script_eval_visitor_t *v,
     ecs_script_runtime_t *runtime,
@@ -94403,6 +94488,8 @@ static void flecs_script_task_dealloc(
         v->vars = ecs_script_vars_pop(v->vars);
     }
 
+    flecs_script_task_release_types(task); /* [flecs-rust] */
+
     if (task->is_async_block) {
         flecs_script_state_fini(&task->state);
     }
@@ -94490,6 +94577,7 @@ ecs_script_task_t* ecs_script_task_new(
     }
 
     result->initial_vars = result->v->vars;
+    flecs_script_task_claim_types(result); /* [flecs-rust] */
     return result;
 error:
     return NULL;
@@ -94528,11 +94616,15 @@ ecs_script_task_status_t ecs_script_task_resume(
     world_rt->error = false;
     world_rt->eval_depth ++;
     flecs_script_run_status_t status;
-    if (task->vm) {
+    if (!flecs_script_task_can_resume(task)) { /* [flecs-rust] */
+        status = FlecsScriptRunError;
+    } else if (task->vm) {
         status = flecs_script_ir_vm_run(task->vm, task->entry);
     } else {
         status = flecs_script_runner_run_scope(task->runner, task->scope);
     }
+
+    flecs_script_task_claim_types(task); /* [flecs-rust] */
 
     world_rt->eval_depth --;
     bool nested_error = world_rt->error;
@@ -94926,6 +95018,7 @@ int flecs_script_async_spawn(
     }
 
     task->initial_vars = tv->vars;
+    flecs_script_task_claim_types(task); /* [flecs-rust] */
 
     if (owner_template) {
         EcsScriptTemplateRoot *root = ecs_ensure_pair(
