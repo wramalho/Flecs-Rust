@@ -7855,6 +7855,222 @@ pub struct ecs_script_eval_result_t {
     #[doc = "< Column number (1-based) of first error, or 0 if not available."]
     pub column: i32,
 }
+unsafe extern "C" {
+    pub static mut FLECS_IDEcsScriptTaskID_: ecs_entity_t;
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct ecs_script_future_t {
+    _unused: [u8; 0],
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct ecs_script_task_t {
+    _unused: [u8; 0],
+}
+#[doc = "Async script function callback.\n Instead of returning a result directly, an async function receives a future\n that must be completed with ecs_script_future_resolve() or\n ecs_script_future_reject(). The future may be completed from inside the\n callback or at a later point in time, from any thread."]
+pub type ecs_async_function_callback_t = ::core::option::Option<
+    unsafe extern "C-unwind" fn(
+        ctx: *const ecs_function_ctx_t,
+        argc: i32,
+        argv: *const ecs_value_t,
+        future: *mut ecs_script_future_t,
+    ),
+>;
+#[doc = "Async script function cancel callback.\n Invoked when a pending future is cancelled, which allows an async function\n to abort in-flight work. After this callback the future can no longer be\n resolved or rejected."]
+pub type ecs_async_function_cancel_t = ::core::option::Option<
+    unsafe extern "C-unwind" fn(ctx: *const ecs_function_ctx_t, future: *mut ecs_script_future_t),
+>;
+#[doc = "Task component.\n This component is added to entities for which tasks are created (see the\n entity member of ecs_script_task_desc_t) and removed when their last task\n is freed. The component does not own the tasks; it is kept in sync by\n ecs_script_task_new() and ecs_script_task_free().\n\n When an entity with this component is deleted (or the component is\n removed), the remaining tasks are cancelled (see ecs_script_task_cancel()).\n The application remains responsible for freeing them.\n\n The component is registered as an opaque type that serializes the current\n state of each task: the script entity (0 for unmanaged scripts), task\n status, the line/column of the statement the task is suspended on, the\n async function being awaited and the number of completed iterations. This\n makes it possible to\n inspect where in a script a task is from tools like the explorer."]
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct EcsScriptTask {
+    #[doc = "< vec<ecs_script_task_t*>. Not owned by component."]
+    pub tasks: ecs_vec_t,
+}
+#[doc = "< Task is awaiting a future or hasn't run yet."]
+pub const ecs_script_task_status_t_EcsScriptTaskPending: ecs_script_task_status_t = 0;
+#[doc = "< Task ran to completion."]
+pub const ecs_script_task_status_t_EcsScriptTaskDone: ecs_script_task_status_t = 1;
+#[doc = "< Task encountered an error."]
+pub const ecs_script_task_status_t_EcsScriptTaskError: ecs_script_task_status_t = 2;
+#[doc = "< Task was cancelled."]
+pub const ecs_script_task_status_t_EcsScriptTaskCancelled: ecs_script_task_status_t = 3;
+#[doc = "Script task status."]
+pub type ecs_script_task_status_t = ::core::ffi::c_uint;
+#[doc = "< Future hasn't been completed yet."]
+pub const ecs_script_future_status_t_EcsScriptFuturePending: ecs_script_future_status_t = 0;
+#[doc = "< Future was resolved with a value."]
+pub const ecs_script_future_status_t_EcsScriptFutureResolved: ecs_script_future_status_t = 1;
+#[doc = "< Future was rejected with an error."]
+pub const ecs_script_future_status_t_EcsScriptFutureRejected: ecs_script_future_status_t = 2;
+#[doc = "< Future was cancelled."]
+pub const ecs_script_future_status_t_EcsScriptFutureCancelled: ecs_script_future_status_t = 3;
+#[doc = "Script future status."]
+pub type ecs_script_future_status_t = ::core::ffi::c_uint;
+#[doc = "< Run script once (default)."]
+pub const ecs_script_task_loop_t_EcsScriptTaskLoopOnce: ecs_script_task_loop_t = 0;
+#[doc = "< Run script a fixed number of times."]
+pub const ecs_script_task_loop_t_EcsScriptTaskLoopCount: ecs_script_task_loop_t = 1;
+#[doc = "< Restart script after each completion."]
+pub const ecs_script_task_loop_t_EcsScriptTaskLoopForever: ecs_script_task_loop_t = 2;
+#[doc = "Script task loop mode."]
+pub type ecs_script_task_loop_t = ::core::ffi::c_uint;
+#[doc = "Used with ecs_script_task_new()."]
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct ecs_script_task_desc_t {
+    #[doc = "< Entity associated with task. When set,\n   the script gets a \"this\" variable that\n   is bound to the entity, and the entity\n   gets an EcsScriptTask component that\n   can be used to inspect task state."]
+    pub entity: ecs_entity_t,
+    #[doc = "< User context."]
+    pub ctx: *mut ::core::ffi::c_void,
+    #[doc = "< Callback to free ctx."]
+    pub ctx_free: ecs_ctx_free_t,
+    #[doc = "< Loop mode."]
+    pub loop_: ecs_script_task_loop_t,
+    #[doc = "< Number of iterations. Must be set when\n   loop is EcsScriptTaskLoopCount."]
+    pub iterations: i32,
+}
+unsafe extern "C-unwind" {
+    #[doc = "Create task.\n This operation creates a task that runs the provided script. Unlike\n ecs_script_eval(), a task evaluates a script incrementally: when the script\n awaits an async function, evaluation suspends until the awaited future is\n completed. This makes it possible for scripts to use the await keyword.\n\n The returned task does not start running until ecs_script_task_resume() is\n called. The task must be freed with ecs_script_task_free().\n\n @param script The script to run.\n @param desc Task creation parameters (optional).\n @return The task, or NULL if failed."]
+    pub fn ecs_script_task_new(
+        script: *const ecs_script_t,
+        desc: *const ecs_script_task_desc_t,
+    ) -> *mut ecs_script_task_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Resume task.\n This operation runs the task until it completes or awaits a future that is\n still pending. It is safe to call this operation while the task is waiting\n on a pending future, in which case it returns EcsScriptTaskPending without\n doing work. To avoid unnecessary calls, an application can first check\n ecs_script_task_is_ready().\n\n If the task loop mode is EcsScriptTaskLoopCount or EcsScriptTaskLoopForever,\n the task restarts from the beginning of the script after each completed\n iteration, and EcsScriptTaskDone is not returned until all iterations have\n completed (never, for EcsScriptTaskLoopForever).\n\n When the result parameter is not NULL, the task will capture errors and\n return them in the output struct. If result.error is set, it must be freed\n by the application.\n\n @param task The task.\n @param result Output of script evaluation.\n @return The task status after resuming."]
+    pub fn ecs_script_task_resume(
+        task: *mut ecs_script_task_t,
+        result: *mut ecs_script_eval_result_t,
+    ) -> ecs_script_task_status_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Check if task is ready to resume.\n This operation returns false if the task is waiting on a future that hasn't\n been completed yet, in which case calling ecs_script_task_resume() would not\n make progress. This operation is threadsafe with respect to future\n completion, which makes it safe to poll tasks that wait on futures that are\n resolved from other threads.\n\n @param task The task.\n @return True if calling ecs_script_task_resume() would make progress."]
+    pub fn ecs_script_task_is_ready(task: *const ecs_script_task_t) -> bool;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Cancel task.\n This operation cancels a running task. If the task is waiting on a pending\n future, the future is cancelled and the async function's cancel callback is\n invoked (if provided). Cancelling a task that already completed has no\n effect. A cancelled task can no longer be resumed.\n\n @param task The task."]
+    pub fn ecs_script_task_cancel(task: *mut ecs_script_task_t);
+}
+unsafe extern "C-unwind" {
+    #[doc = "Free task.\n This operation frees a task. If the task hasn't finished yet it is\n cancelled (see ecs_script_task_cancel()).\n\n @param task The task."]
+    pub fn ecs_script_task_free(task: *mut ecs_script_task_t);
+}
+unsafe extern "C-unwind" {
+    #[doc = "Progress async block tasks.\n Scripts and templates can contain async blocks:\n\n @code\n async {\n   const value = await fetch()\n   // ...\n }\n @endcode\n\n An async block creates a task when the script is evaluated or the template\n is instantiated. This operation resumes all async block tasks that are ready\n to make progress, and frees tasks that completed. When the pipeline addon is\n enabled, this operation is invoked by the flecs.script.ProgressTasks system\n in the EcsPreUpdate phase.\n\n @param world The world.\n @return The number of tasks that were resumed."]
+    pub fn ecs_script_tasks_progress(world: *mut ecs_world_t) -> i32;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Resolve future.\n This operation completes a future with a result value. The value must be of\n the return type of the async function, and is copied into the future. An\n awaiting task can afterwards be resumed with ecs_script_task_resume().\n\n This operation is threadsafe and may be called from a different thread than\n the one that runs the task.\n\n @param future The future.\n @param value The result value.\n @return Zero if success, non-zero if the future was already completed or\n         cancelled."]
+    pub fn ecs_script_future_resolve(
+        future: *mut ecs_script_future_t,
+        value: *const ecs_value_t,
+    ) -> ::core::ffi::c_int;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Reject future.\n This operation completes a future with an error. When the awaiting task is\n resumed, evaluation of the script fails with the provided error message.\n\n This operation is threadsafe and may be called from a different thread than\n the one that runs the task.\n\n @param future The future.\n @param error The error message.\n @return Zero if success, non-zero if the future was already completed or\n         cancelled."]
+    pub fn ecs_script_future_reject(
+        future: *mut ecs_script_future_t,
+        error: *const ::core::ffi::c_char,
+    ) -> ::core::ffi::c_int;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Reject future with error id.\n Same as ecs_script_future_reject(), but additionally associates the error\n with an error identifier. Scripts can catch errors with a specific\n identifier with a typed catch clause:\n\n @code\n try {\n   await fetch()\n } catch(ConnectionLost) {\n   // runs when the future was rejected with the ConnectionLost entity\n } catch {\n   // runs for any other error\n }\n @endcode\n\n Errors rejected without an error id (or with ecs_script_future_reject())\n can only be caught by a catch-all clause. When msg is NULL a default\n message is used.\n\n This operation is threadsafe and may be called from a different thread than\n the one that runs the task.\n\n @param future The future.\n @param error The error identifier. May be 0 if msg is not NULL.\n @param msg The error message (optional if error is set).\n @return Zero if success, non-zero if the future was already completed or\n         cancelled."]
+    pub fn ecs_script_future_reject_id(
+        future: *mut ecs_script_future_t,
+        error: ecs_entity_t,
+        msg: *const ::core::ffi::c_char,
+    ) -> ::core::ffi::c_int;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Get future status.\n This operation returns whether a future is pending, resolved, rejected or\n cancelled. Applications that call ecs_async_function_call() can use it to\n poll for completion. Async functions can use it to detect that the result is\n no longer needed because the future was cancelled.\n\n This operation is threadsafe.\n\n @param future The future.\n @return The future status."]
+    pub fn ecs_script_future_status(
+        future: *const ecs_script_future_t,
+    ) -> ecs_script_future_status_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Get future value.\n This operation returns the value a future was resolved with. The value is\n owned by the future, and is valid until the future is released.\n\n This operation is threadsafe.\n\n @param future The future.\n @return The result value, or NULL if the future was not resolved."]
+    pub fn ecs_script_future_get_value(future: *const ecs_script_future_t) -> *const ecs_value_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Get future error.\n This operation returns the error message a future was rejected with. The\n message is owned by the future, and is valid until the future is released.\n\n This operation is threadsafe.\n\n @param future The future.\n @return The error message, or NULL if the future was not rejected."]
+    pub fn ecs_script_future_get_error(
+        future: *const ecs_script_future_t,
+    ) -> *const ::core::ffi::c_char;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Get future error id.\n This operation returns the error identifier a future was rejected with (see\n ecs_script_future_reject_id()).\n\n This operation is threadsafe.\n\n @param future The future.\n @return The error identifier, or 0 if the future was not rejected or was\n         rejected without an error identifier."]
+    pub fn ecs_script_future_get_error_id(future: *const ecs_script_future_t) -> ecs_entity_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Cancel future.\n This operation cancels a pending future and invokes the cancel callback of\n the async function (if provided). A cancelled future can no longer be\n resolved or rejected. Cancelling a future that already completed has no\n effect.\n\n Cancelling a future does not release it. Futures awaited by a task are\n cancelled when the task is cancelled or freed.\n\n @param future The future."]
+    pub fn ecs_script_future_cancel(future: *mut ecs_script_future_t);
+}
+unsafe extern "C-unwind" {
+    #[doc = "Increase future refcount.\n This operation increases the refcount of a future, which allows an async\n function to keep the future alive after the callback returns. Each call to\n this operation must be matched with a call to ecs_script_future_release().\n\n A future passed to an async function callback is already retained on behalf\n of the callback, and must be released after the future is completed. A\n future returned by ecs_async_function_call() is retained on behalf of the\n application.\n\n This operation is threadsafe.\n\n @param future The future.\n @return The future."]
+    pub fn ecs_script_future_retain(future: *mut ecs_script_future_t) -> *mut ecs_script_future_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Decrease future refcount.\n This operation decreases the refcount of a future, and frees the future when\n the refcount reaches zero.\n\n This operation is threadsafe.\n\n @param future The future."]
+    pub fn ecs_script_future_release(future: *mut ecs_script_future_t);
+}
+unsafe extern "C-unwind" {
+    #[doc = "Set future context.\n This operation attaches a user context to a future, which async functions\n can use to store state associated with the in-flight operation (for example\n a request handle, so it can be aborted from the cancel callback). The\n context can only be set once. If a ctx_free callback is provided, it is\n invoked when the future is freed.\n\n @param future The future.\n @param ctx User context.\n @param ctx_free Callback to free ctx (optional)."]
+    pub fn ecs_script_future_set_ctx(
+        future: *mut ecs_script_future_t,
+        ctx: *mut ::core::ffi::c_void,
+        ctx_free: ecs_ctx_free_t,
+    );
+}
+unsafe extern "C-unwind" {
+    #[doc = "Get future context.\n Returns the context set with ecs_script_future_set_ctx().\n\n @param future The future.\n @return The user context, or NULL if not set."]
+    pub fn ecs_script_future_get_ctx(
+        future: *const ecs_script_future_t,
+    ) -> *mut ::core::ffi::c_void;
+}
+#[doc = "Used with ecs_async_function_init() and ecs_async_method_init()."]
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct ecs_async_function_desc_t {
+    #[doc = "Function name."]
+    pub name: *const ::core::ffi::c_char,
+    #[doc = "Parent of function entity."]
+    pub parent: ecs_entity_t,
+    #[doc = "Function parameters."]
+    pub params: [ecs_script_parameter_t; 16usize],
+    #[doc = "Function return type."]
+    pub return_type: ecs_entity_t,
+    #[doc = "Function implementation. Receives the future to complete instead of a\n result output parameter."]
+    pub callback: ecs_async_function_callback_t,
+    #[doc = "Invoked when a pending future of this function is cancelled\n (optional)."]
+    pub cancel: ecs_async_function_cancel_t,
+    #[doc = "Context passed to function implementation."]
+    pub ctx: *mut ::core::ffi::c_void,
+}
+unsafe extern "C-unwind" {
+    #[doc = "Create new async function.\n This operation creates a new async function. Async functions do not return\n their result directly, but instead receive a future that can be completed\n at a later point in time (see ecs_script_future_resolve()).\n\n Scripts call async functions with the await keyword, which can only be used\n by scripts that are evaluated as a task (see ecs_script_task_new()). C code\n calls async functions with ecs_async_function_call().\n\n @param world The world.\n @param desc Async function init parameters.\n @return The function, or 0 if failed."]
+    pub fn ecs_async_function_init(
+        world: *mut ecs_world_t,
+        desc: *const ecs_async_function_desc_t,
+    ) -> ecs_entity_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Create new async method.\n Like ecs_async_function_init(), but callable on instances of the type set as\n parent. The callback receives the instance as argv\\[0\\].\n\n @param world The world.\n @param desc Async method init parameters.\n @return The method, or 0 if failed."]
+    pub fn ecs_async_method_init(
+        world: *mut ecs_world_t,
+        desc: *const ecs_async_function_desc_t,
+    ) -> ecs_entity_t;
+}
+unsafe extern "C-unwind" {
+    #[doc = "Call async function.\n This operation calls an async function from C. The function callback\n receives a new future, which is also returned to the application. Use\n ecs_script_future_status() to check whether the call completed, and\n ecs_script_future_get_value() or ecs_script_future_get_error() to get the\n result.\n\n The returned future must be released with ecs_script_future_release(). To\n abort a call that is still pending, use ecs_script_future_cancel().\n\n Arguments must match the function parameters, and are only valid during the\n callback. Async functions that need arguments later on must copy them.\n\n @param world The world.\n @param function The async function.\n @param argc The number of arguments.\n @param argv The arguments.\n @return The future, or NULL if the call failed."]
+    pub fn ecs_async_function_call(
+        world: *mut ecs_world_t,
+        function: ecs_entity_t,
+        argc: i32,
+        argv: *const ecs_value_t,
+    ) -> *mut ecs_script_future_t;
+}
 #[doc = "Const component.\n This component describes a const variable that can be used from scripts. The\n value of a const variable is folded into expressions that use it."]
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -7876,6 +8092,8 @@ pub struct ecs_script_function_t {
     #[doc = "vec<ecs_script_parameter_t>"]
     pub params: ecs_vec_t,
     pub callback: ecs_function_callback_t,
+    pub async_callback: ecs_async_function_callback_t,
+    pub async_cancel: ecs_async_function_cancel_t,
     pub vector_callbacks: [ecs_vector_function_callback_t; 18usize],
     pub ctx: *mut ::core::ffi::c_void,
     pub binding_ctx: *mut ::core::ffi::c_void,
