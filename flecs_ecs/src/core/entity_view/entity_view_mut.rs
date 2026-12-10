@@ -295,7 +295,6 @@ impl<'a> EntityView<'a> {
         self.depends_on(enum_value.id_variant(world))
     }
 
-
     /// Mark id for auto-overriding.
     ///
     /// When an entity inherits from a base entity (using the `IsA` relationship)

@@ -400,7 +400,9 @@ pub unsafe fn ecs_record_find(
     if world.is_null() || entity == 0 {
         return core::ptr::null_mut();
     }
-    unsafe { crate::flecs_entities_get(crate::ecs_get_world(world as *const _) as *const _, entity) }
+    unsafe {
+        crate::flecs_entities_get(crate::ecs_get_world(world as *const _) as *const _, entity)
+    }
 }
 
 /// `flecs_components_get()` for a world *or stage* handle. Flecs 4.2 hands
