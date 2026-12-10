@@ -518,168 +518,6 @@ fn reset_cached_component_ids_reregisters() {
 }
 
 #[test]
-fn with_tag() {
-    let world = World::new();
-
-    let tag = world.entity();
-
-    world.with(tag.id(), || {
-        let e1 = world.entity();
-        e1.set(SelfRef { value: e1.id() });
-        let e2 = world.entity();
-        e2.set(SelfRef { value: e2.id() });
-        let e3 = world.entity();
-        e3.set(SelfRef { value: e3.id() });
-    });
-
-    let self_comp = world.component::<SelfRef>();
-    assert!(!self_comp.has(tag.id()));
-
-    let mut count = 0;
-    world
-        .query::<()>()
-        .with(tag.id())
-        .build()
-        .each_entity(|e, _| {
-            assert!(e.has(tag.id()));
-            e.get::<&SelfRef>(|s| {
-                assert_eq!(s.value, e.id());
-            });
-            count += 1;
-        });
-    assert_eq!(count, 3);
-}
-
-#[test]
-fn with_tag_type() {
-    let world = World::new();
-
-    world.with(Tag::id(), || {
-        let e1 = world.entity();
-        e1.set(SelfRef { value: e1.id() });
-        let e2 = world.entity();
-        e2.set(SelfRef { value: e2.id() });
-        let e3 = world.entity();
-        e3.set(SelfRef { value: e3.id() });
-    });
-
-    let self_comp = world.component::<SelfRef>();
-    assert!(!self_comp.has(Tag::id()));
-
-    let mut count = 0;
-    world
-        .query::<()>()
-        .with(Tag::id())
-        .build()
-        .each_entity(|e, _| {
-            assert!(e.has(Tag::id()));
-            e.get::<&SelfRef>(|s| {
-                assert_eq!(s.value, e.id());
-            });
-            count += 1;
-        });
-    assert_eq!(count, 3);
-}
-
-#[test]
-fn with_relation() {
-    let world = World::new();
-
-    let likes = world.entity();
-    let bob = world.entity();
-
-    world.with((likes.id(), bob.id()), || {
-        let e1 = world.entity();
-        e1.set(SelfRef { value: e1.id() });
-        let e2 = world.entity();
-        e2.set(SelfRef { value: e2.id() });
-        let e3 = world.entity();
-        e3.set(SelfRef { value: e3.id() });
-    });
-
-    let self_comp = world.component::<SelfRef>();
-    assert!(!self_comp.has((likes.id(), bob.id())));
-
-    let mut count = 0;
-    world
-        .query::<()>()
-        .with((likes.id(), bob.id()))
-        .build()
-        .each_entity(|e, _| {
-            assert!(e.has((likes.id(), bob.id())));
-            e.get::<&SelfRef>(|s| {
-                assert_eq!(s.value, e.id());
-            });
-            count += 1;
-        });
-    assert_eq!(count, 3);
-}
-
-#[test]
-fn with_relation_type() {
-    let world = World::new();
-
-    let bob = world.entity();
-
-    world.with((Likes::id(), bob.id()), || {
-        let e1 = world.entity();
-        e1.set(SelfRef { value: e1.id() });
-        let e2 = world.entity();
-        e2.set(SelfRef { value: e2.id() });
-        let e3 = world.entity();
-        e3.set(SelfRef { value: e3.id() });
-    });
-
-    let self_comp = world.component::<SelfRef>();
-    assert!(!self_comp.has((Likes::id(), bob.id())));
-
-    let mut count = 0;
-    world
-        .query::<()>()
-        .with((Likes::id(), bob.id()))
-        .build()
-        .each_entity(|e, _| {
-            assert!(e.has((Likes::id(), bob.id())));
-            e.get::<&SelfRef>(|s| {
-                assert_eq!(s.value, e.id());
-            });
-            count += 1;
-        });
-    assert_eq!(count, 3);
-}
-
-#[test]
-fn with_relation_object_type() {
-    let world = World::new();
-
-    world.with((Likes::id(), Bob::id()), || {
-        let e1 = world.entity();
-        e1.set(SelfRef { value: e1.id() });
-        let e2 = world.entity();
-        e2.set(SelfRef { value: e2.id() });
-        let e3 = world.entity();
-        e3.set(SelfRef { value: e3.id() });
-    });
-
-    let self_comp = world.component::<SelfRef>();
-    assert!(!self_comp.has((Likes::id(), Bob::id())));
-
-    let mut count = 0;
-    world
-        .query::<()>()
-        .with((Likes::id(), Bob::id()))
-        .build()
-        .each_entity(|e, _| {
-            assert!(e.has((Likes::id(), Bob::id())));
-            e.get::<&SelfRef>(|s| {
-                assert_eq!(s.value, e.id());
-            });
-            count += 1;
-        });
-    assert_eq!(count, 3);
-}
-
-#[test]
 fn with_scope() {
     let world = World::new();
 
@@ -803,29 +641,6 @@ fn with_scope_type_no_lambda() {
 
     assert!(child.has((flecs::ChildOf::ID, ParentScope::id())));
     assert!(world.get_scope().is_none());
-}
-
-#[test]
-fn with_tag_nested() {
-    let world = World::new();
-
-    let tier1 = world.entity();
-
-    world.with(tier1.id(), || {
-        let tier2 = world.entity_named("Tier2");
-        tier2.with(|| {
-            world.entity_named("Tier3");
-        });
-    });
-
-    let tier2 = world.lookup("Tier2");
-    assert_ne!(tier2.id(), 0u64);
-
-    let tier3 = world.lookup("Tier3");
-    assert_ne!(tier3.id(), 0u64);
-
-    assert!(tier2.has(tier1.id()));
-    assert!(tier3.has(tier2.id()));
 }
 
 #[test]
@@ -2170,9 +1985,9 @@ fn readonly_begin_end() {
 fn defer_begin_end() {
     let world = World::new();
 
-    world.defer_begin();
-    world.entity().add(Position::id());
-    world.defer_end();
+    let stage = world.stage(0);
+    stage.entity().add(Position::id());
+    stage.merge();
 
     assert_eq!(world.count(Position::id()), 1);
 }
@@ -2280,11 +2095,11 @@ fn should_quit() {
 fn is_deferred() {
     let world = World::new();
 
-    assert!(!world.is_deferred());
-    world.defer_begin();
-    assert!(world.is_deferred());
-    world.defer_end();
-    assert!(!world.is_deferred());
+    assert!(!world.is_stage());
+    let stage = world.stage(0);
+    assert!(stage.is_stage());
+    stage.merge();
+    assert!(!world.is_stage());
 }
 
 #[test]

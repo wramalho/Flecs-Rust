@@ -54,9 +54,8 @@ pub(crate) fn rw_locking<T: GetTuple, Return, const MULTITHREADED: bool>(
         }
     }
 
-    world.defer_begin();
+    // Callers hold a `StorageLock` on the tables these pointers live in.
     let ret = callback(tuple);
-    world.defer_end();
 
     for (index, si) in safety_info.iter().enumerate() {
         if unsafe { components.get_unchecked(index).is_null() } {

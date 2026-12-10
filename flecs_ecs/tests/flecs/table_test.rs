@@ -208,11 +208,29 @@ fn table_multi_get() {
     assert!(e2.has(Mass::id()));
 }
 
-/// Structural change inside `entity.get()` is deferred (safe) with safety locks.
-/// The add is queued and applied after the callback returns.
+/// Structural changes to the table a `get` closure borrows from panic
+/// (Flecs `LOCKED_STORAGE`, checked in all builds): e2 would move into e1's
+/// table. Matches upstream `Table_multi_get_locked`.
 #[test]
-#[cfg(feature = "flecs_safety_locks")]
+#[should_panic]
 fn table_multi_get_locked() {
+    let world = World::new();
+    let _guard = FlecsPanicAbortGuard::install();
+
+    let e1 = world
+        .entity()
+        .set(Position { x: 0, y: 0 })
+        .set(Velocity { x: 0, y: 0 });
+    let e2 = world.entity().set(Position { x: 0, y: 0 });
+
+    e1.get::<(&Position, &Velocity)>(|(_p, _v)| {
+        e2.add(Velocity::id());
+    });
+}
+
+/// The same change queued on a stage is applied when the stage merges.
+#[test]
+fn table_multi_get_stage() {
     let world = World::new();
 
     let e1 = world
@@ -221,12 +239,13 @@ fn table_multi_get_locked() {
         .set(Velocity { x: 0, y: 0 });
     let e2 = world.entity().set(Position { x: 0, y: 0 });
 
-    // rw_locking uses defer_begin/end so structural changes are queued, not immediate.
-    e1.get::<(&Position, &Velocity)>(|(_p, _v)| {
-        e2.add(Velocity::id());
+    world.defer(|stage| {
+        e1.get::<(&Position, &Velocity)>(|(_p, _v)| {
+            e2.mut_current_stage(stage).add(Velocity::id());
+        });
+        assert!(!e2.has(Velocity::id()));
     });
 
-    // After callback returns, deferred commands are flushed — e2 should now have Velocity.
     assert!(e2.has(Velocity::id()));
 }
 
@@ -250,11 +269,13 @@ fn table_multi_set() {
     assert!(e2.has(Mass::id()));
 }
 
-/// Structural change inside mutable `entity.get()` is deferred (safe) with safety locks.
+/// Same as `table_multi_get_locked` with mutable references. Matches
+/// upstream `Table_multi_set_locked`.
 #[test]
-#[cfg(feature = "flecs_safety_locks")]
+#[should_panic]
 fn table_multi_set_locked() {
     let world = World::new();
+    let _guard = FlecsPanicAbortGuard::install();
 
     let e1 = world
         .entity()
@@ -262,13 +283,9 @@ fn table_multi_set_locked() {
         .set(Velocity { x: 0, y: 0 });
     let e2 = world.entity().set(Position { x: 0, y: 0 });
 
-    // rw_locking uses defer_begin/end so structural changes are queued, not immediate.
     e1.get::<(&mut Position, &mut Velocity)>(|(_p, _v)| {
         e2.add(Velocity::id());
     });
-
-    // After callback returns, deferred commands are flushed.
-    assert!(e2.has(Velocity::id()));
 }
 
 // -- Table_count -----------------------------------------------------------
@@ -1082,49 +1099,78 @@ fn table_get_mut_aliasing_panics() {
     assert_eq!(guard[0].y, 2);
 }
 
-/// While an `entities()` guard is alive, structural changes are deferred, so the
-/// entity array cannot be reallocated under the borrow.
+/// While an `entities()` guard is alive its table is locked: adding entities
+/// to that table through the world panics instead of reallocating the
+/// borrowed array.
 #[test]
-fn table_entities_guard_defers_structural_changes() {
+#[should_panic]
+fn table_entities_guard_locks_table() {
+    let world = World::new();
+    let _guard = FlecsPanicAbortGuard::install();
+
+    let e1 = world.entity().set(Position { x: 10, y: 20 });
+    let table = e1.table().unwrap();
+    let _entities = table.entities();
+
+    world.entity().set(Position { x: 1, y: 1 });
+}
+
+/// Changes queued on a stage while the guard is alive apply on merge.
+#[test]
+fn table_entities_guard_stage_queues() {
     let world = World::new();
 
     let e1 = world.entity().set(Position { x: 10, y: 20 });
 
-    {
+    world.defer(|stage| {
         let table = e1.table().unwrap();
         let entities = table.entities();
 
         for _ in 0..64 {
-            world.entity().set(Position { x: 1, y: 1 });
+            stage.entity().set(Position { x: 1, y: 1 });
         }
 
         assert_eq!(entities.len(), 1);
         assert_eq!(entities[0], e1.id());
-    }
+    });
 
     assert_eq!(e1.table().unwrap().count(), 65);
 }
 
-/// While a `get_mut()` guard is alive, structural changes are deferred, so the
-/// column storage cannot be reallocated under the borrow.
+/// While a `get_mut()` guard is alive its table is locked: structural changes
+/// through the world panic instead of reallocating the borrowed column.
 #[test]
-fn table_get_mut_guard_defers_structural_changes() {
+#[should_panic]
+fn table_get_mut_guard_locks_table() {
+    let world = World::new();
+    let _guard = FlecsPanicAbortGuard::install();
+
+    let e1 = world.entity().set(Position { x: 10, y: 20 });
+    let mut table = e1.table().unwrap();
+    let _pos = table.get_mut::<Position>().unwrap();
+
+    world.entity().set(Position { x: 1, y: 1 });
+}
+
+/// Changes queued on a stage while the guard is alive apply on merge.
+#[test]
+fn table_get_mut_guard_stage_queues() {
     let world = World::new();
 
     let e1 = world.entity().set(Position { x: 10, y: 20 });
 
-    {
+    world.defer(|stage| {
         let mut table = e1.table().unwrap();
         let pos = table.get_mut::<Position>().unwrap();
 
         for _ in 0..64 {
-            world.entity().set(Position { x: 1, y: 1 });
+            stage.entity().set(Position { x: 1, y: 1 });
         }
 
         assert_eq!(pos.len(), 1);
         assert_eq!(pos[0].x, 10);
         assert_eq!(pos[0].y, 20);
-    }
+    });
 
     assert_eq!(e1.table().unwrap().count(), 65);
 }

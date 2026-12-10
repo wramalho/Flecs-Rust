@@ -137,8 +137,8 @@ fn enqueue_deferred_drops_payload_exactly_once() {
     let id_a = world.entity();
     let e1 = world.entity().add(id_a);
 
-    world.defer_begin();
-    world
+    let stage = world.stage(0);
+    stage
         .event::<ArcPayload>()
         .add(id_a)
         .entity(e1)
@@ -150,7 +150,7 @@ fn enqueue_deferred_drops_payload_exactly_once() {
         2,
         "queued payload copy keeps the Arc alive until flush"
     );
-    world.defer_end();
+    stage.merge();
 
     assert_eq!(
         Arc::strong_count(&tracker),

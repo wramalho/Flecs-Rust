@@ -207,9 +207,9 @@ fn transfer_items(dst: EntityView<'_>, src: EntityView<'_>) {
 
     // Defer is recommended in Flecs so you can safely modify ECS while iterating.
     // In flecs-rust you can do `world.defer(|w| { ... })`.
-    world.defer(|| {
-        let dst_container = world.entity_from_id(get_container(dst));
-        let src_container = world.entity_from_id(get_container(src));
+    world.defer(|stage| {
+        let dst_container = stage.entity_from_id(get_container(dst));
+        let src_container = stage.entity_from_id(get_container(src));
 
         for_each_item(src_container, |item, _| {
             transfer_item(dst_container, item);
@@ -454,22 +454,29 @@ fn main() {
     world.import::<ItemModule>();
 
     // Create a loot box with items
-    let loot_box = world
-        .entity_named("Chest")
-        .add(Container)
-        .with_first(ContainedBy, || {
-            world.entity().is_a(IronSword);
-            world.entity().is_a(WoodenArmor);
-            world.entity().add(Coin).set(Amount { amount: 30 });
-        });
+    let loot_box = world.entity_named("Chest").add(Container);
+    world.entity().is_a(IronSword).add((ContainedBy, loot_box));
+    world
+        .entity()
+        .is_a(WoodenArmor)
+        .add((ContainedBy, loot_box));
+    world
+        .entity()
+        .add(Coin)
+        .set(Amount { amount: 30 })
+        .add((ContainedBy, loot_box));
 
     // Create a player entity with an inventory
-    let player = world.entity_named("Player").set(Health { value: 10 }).add((
-        Inventory,
-        world.entity().add(Container).with_first(ContainedBy, || {
-            world.entity().add(Coin).set(Amount { amount: 20 });
-        }),
-    ));
+    let inventory = world.entity().add(Container);
+    world
+        .entity()
+        .add(Coin)
+        .set(Amount { amount: 20 })
+        .add((ContainedBy, inventory));
+    let player = world
+        .entity_named("Player")
+        .set(Health { value: 10 })
+        .add((Inventory, inventory));
 
     // Print items in loot box
     print_items(loot_box);

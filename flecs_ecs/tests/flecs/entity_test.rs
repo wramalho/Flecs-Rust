@@ -1812,13 +1812,13 @@ fn get_mut_component_w_callback_nested() {
 fn defer_set_1_component() {
     let world = World::new();
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    let e = world.entity().set(Position { x: 10, y: 20 });
+    let e = stage.entity().set(Position { x: 10, y: 20 });
 
     assert!(!e.has(Position::id()));
 
-    world.defer_end();
+    stage.merge();
 
     assert!(e.has(Position::id()));
 
@@ -1832,9 +1832,9 @@ fn defer_set_1_component() {
 fn defer_set_2_components() {
     let world = World::new();
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    let e = world
+    let e = stage
         .entity()
         .set(Position { x: 10, y: 20 })
         .set(Velocity { x: 1, y: 2 });
@@ -1842,7 +1842,7 @@ fn defer_set_2_components() {
     assert!(!e.has(Position::id()));
     assert!(!e.has(Velocity::id()));
 
-    world.defer_end();
+    stage.merge();
 
     assert!(e.has(Position::id()));
     assert!(e.has(Velocity::id()));
@@ -1859,9 +1859,9 @@ fn defer_set_2_components() {
 fn defer_set_3_components() {
     let world = World::new();
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    let e = world
+    let e = stage
         .entity()
         .set(Position { x: 10, y: 20 })
         .set(Velocity { x: 1, y: 2 })
@@ -1871,7 +1871,7 @@ fn defer_set_3_components() {
     assert!(!e.has(Velocity::id()));
     assert!(!e.has(Mass::id()));
 
-    world.defer_end();
+    stage.merge();
 
     assert!(e.has(Position::id()));
     assert!(e.has(Velocity::id()));
@@ -1968,19 +1968,19 @@ fn defer_set_2_w_on_set() {
             assert_eq!(v.y, 2);
         });
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    let e = world
+    let e = stage
         .entity()
         .set(Position { x: 10, y: 20 })
         .set(Velocity { x: 1, y: 2 });
 
-    world.get::<&Flags>(|flags| {
+    stage.get::<&Flags>(|flags| {
         assert_eq!(flags.position_set, 0);
         assert_eq!(flags.velocity_set, 0);
     });
 
-    world.defer_end();
+    stage.merge();
     world.get::<&Flags>(|flags| {
         assert_eq!(flags.position_set, 1);
         assert_eq!(flags.velocity_set, 1);
@@ -2049,141 +2049,6 @@ fn set_2_after_set_2() {
         assert_eq!(v.x, 3);
         assert_eq!(v.y, 4);
     });
-}
-
-#[test]
-fn with_self() {
-    let world = World::new();
-
-    let tag = world.entity();
-    tag.with(|| {
-        let e1 = world.entity();
-        e1.set(SelfRef { value: e1.into() });
-
-        let e2 = world.entity();
-        e2.set(SelfRef { value: e2.into() });
-
-        let e3 = world.entity();
-        e3.set(SelfRef { value: e3.into() });
-    });
-
-    // Ensures that while Self is (implicitly) registered within the with, it
-    // does not get the tag.
-    assert!(!world.component::<SelfRef>().has(tag));
-
-    let mut count = 0;
-    let q = world.query::<()>().with(tag).build();
-
-    q.each_entity(|e, _| {
-        assert!(e.has(tag));
-
-        e.get::<&SelfRef>(|s| {
-            assert_eq!(s.value, e);
-        });
-
-        count += 1;
-    });
-
-    assert_eq!(count, 3);
-}
-
-#[test]
-fn with_relation_type_self() {
-    let world = World::new();
-
-    let bob = world.entity().with_first(Likes::id(), || {
-        let e1 = world.entity();
-        e1.set(SelfRef { value: e1.into() });
-
-        let e2 = world.entity();
-        e2.set(SelfRef { value: e2.into() });
-
-        let e3 = world.entity();
-        e3.set(SelfRef { value: e3.into() });
-    });
-
-    assert!(!world.component::<SelfRef>().has((Likes::id(), bob)));
-
-    let mut count = 0;
-    let q = world.query::<()>().with((Likes::id(), bob)).build();
-
-    q.each_entity(|e, _| {
-        assert!(e.has((Likes::id(), bob)));
-
-        e.get::<&SelfRef>(|s| {
-            assert_eq!(s.value, e);
-        });
-
-        count += 1;
-    });
-
-    assert_eq!(count, 3);
-}
-
-#[test]
-fn with_relation_self() {
-    let world = World::new();
-
-    let bob = world.entity().with_first(Likes::id(), || {
-        let e1 = world.entity();
-        e1.set(SelfRef { value: e1.into() });
-
-        let e2 = world.entity();
-        e2.set(SelfRef { value: e2.into() });
-
-        let e3 = world.entity();
-        e3.set(SelfRef { value: e3.into() });
-    });
-
-    assert!(!world.component::<SelfRef>().has((Likes::id(), bob)));
-
-    let mut count = 0;
-    let q = world.query::<()>().with((Likes::id(), bob)).build();
-
-    q.each_entity(|e, _| {
-        assert!(e.has((Likes::id(), bob)));
-
-        e.get::<&SelfRef>(|s| {
-            assert_eq!(s.value, e);
-        });
-
-        count += 1;
-    });
-
-    assert_eq!(count, 3);
-}
-
-#[test]
-fn with_self_w_name() {
-    let world = World::new();
-
-    let tier1 = world.entity_named("Tier1").with(|| {
-        let tier2 = world.entity_named("Tier2");
-        tier2.set(SelfRef {
-            value: tier2.into(),
-        });
-    });
-    let tier2 = world.try_lookup_recursive("Tier2");
-    assert!(tier2.is_some());
-    let tier2 = tier2.unwrap();
-    assert!(tier2.has(tier1));
-}
-
-#[test]
-fn with_self_nested() {
-    let world = World::new();
-
-    let tier1 = world.entity_named("Tier1").with(|| {
-        world.entity_named("Tier2").with(|| {
-            world.entity_named("Tier3");
-        });
-    });
-
-    let tier2 = world.try_lookup_recursive("Tier2").unwrap();
-    let tier3 = world.try_lookup_recursive("Tier3").unwrap();
-
-    assert!(tier2.has(tier1));
-    assert!(tier3.has(tier2));
 }
 
 #[test]
@@ -2321,8 +2186,8 @@ fn defer_new_w_name() {
     let world = World::new();
     let mut e = world.entity_null();
 
-    world.defer(|| {
-        e = world.entity_named("Foo");
+    world.defer(|stage| {
+        e = world.entity_from_id(stage.entity_named("Foo"));
         assert!(e.is_valid());
     });
 
@@ -2335,8 +2200,8 @@ fn defer_new_w_nested_name() {
     let world = World::new();
     let mut e = world.entity_null();
 
-    world.defer(|| {
-        e = world.entity_named("Foo::Bar");
+    world.defer(|stage| {
+        e = world.entity_from_id(stage.entity_named("Foo::Bar"));
         assert!(e.is_valid());
     });
 
@@ -2351,9 +2216,9 @@ fn defer_new_w_scope_name() {
     let parent = world.entity_named("Parent");
     let mut e = world.entity_null();
 
-    world.defer(|| {
+    world.defer(|stage| {
         parent.scope(|_w| {
-            e = world.entity_named("Foo");
+            e = world.entity_from_id(stage.entity_named("Foo"));
             assert!(e.is_valid());
         });
     });
@@ -2369,9 +2234,9 @@ fn defer_new_w_scope_nested_name() {
     let parent = world.entity_named("Parent");
     let mut e = world.entity_null();
 
-    world.defer(|| {
+    world.defer(|stage| {
         parent.scope(|_w| {
-            e = world.entity_named("Foo::Bar");
+            e = world.entity_from_id(stage.entity_named("Foo::Bar"));
             assert!(e.is_valid());
         });
     });
@@ -2388,9 +2253,9 @@ fn defer_new_w_scope() {
     let parent = world.entity();
     let mut e = world.entity_null();
 
-    world.defer(|| {
+    world.defer(|stage| {
         parent.scope(|_w| {
-            e = world.entity();
+            e = world.entity_from_id(stage.entity());
             assert!(e.is_valid());
         });
     });
@@ -2399,107 +2264,18 @@ fn defer_new_w_scope() {
 }
 
 #[test]
-fn defer_new_w_with() {
-    let world = World::new();
-    let mut e = world.entity_null();
-    let tag = world.entity();
-
-    world.defer(|| {
-        tag.with(|| {
-            e = world.entity();
-            assert!(e.is_valid());
-            assert!(!e.has(tag));
-        });
-    });
-
-    assert!(e.has(tag));
-}
-
-#[test]
-fn defer_new_w_name_scope_with() {
-    let world = World::new();
-    let tag = world.entity();
-    let mut e = world.entity_null();
-    let parent = world.entity_named("Parent");
-
-    world.defer(|| {
-        tag.with(|| {
-            parent.scope(|_w| {
-                e = world.entity_named("Foo");
-                assert!(e.is_valid());
-                assert!(!e.has(tag));
-            });
-
-            assert!(!e.has(tag));
-        });
-
-        assert!(!e.has(tag));
-    });
-
-    assert!(e.has(tag));
-    assert!(e.has((id::<flecs::Identifier>(), flecs::Name::ID)));
-    assert_eq!(e.name(), "Foo");
-    assert_eq!(e.path().unwrap(), "::Parent::Foo");
-}
-
-#[test]
-fn defer_new_w_nested_name_scope_with() {
-    let world = World::new();
-    let tag = world.entity();
-    let parent = world.entity_named("Parent");
-    let mut e = world.entity_null();
-
-    world.defer(|| {
-        tag.with(|| {
-            parent.scope(|_w| {
-                e = world.entity_named("Foo::Bar");
-                assert!(e.is_valid());
-                assert!(!e.has(tag));
-            });
-
-            assert!(!e.has(tag));
-        });
-
-        assert!(!e.has(tag));
-    });
-
-    assert!(e.has(tag));
-    assert!(e.has((id::<flecs::Identifier>(), flecs::Name::ID)));
-    assert_eq!(e.name(), "Bar");
-    assert_eq!(e.path().unwrap(), "::Parent::Foo::Bar");
-}
-
-#[test]
-fn defer_w_with_implicit_component() {
-    let world = World::new();
-    let mut e = world.entity_null();
-
-    world.defer(|| {
-        world.with(Tag, || {
-            e = world.entity();
-            assert!(!e.has(Tag));
-        });
-
-        assert!(!e.has(Tag));
-    });
-
-    assert!(e.has(Tag));
-}
-
-#[test]
 fn defer_suspend_resume() {
     let world = World::new();
     let e = world.entity();
 
-    world.defer(|| {
-        e.set(Position { x: 10, y: 20 });
+    world.defer(|stage| {
+        e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
         assert!(!e.has(Position::id()));
 
-        world.defer_suspend();
+        // Operations on the world execute immediately, the stage keeps its queue.
         e.set(Velocity { x: 1, y: 2 });
         assert!(!e.has(Position::id()));
         assert!(e.has(Velocity::id()));
-        world.defer_resume();
 
         assert!(!e.has(Position::id()));
         assert!(e.has(Velocity::id()));
@@ -2507,103 +2283,6 @@ fn defer_suspend_resume() {
 
     assert!(e.has(Position::id()));
     assert!(e.has(Velocity::id()));
-}
-
-#[test]
-fn with_after_builder_method() {
-    let world = World::new();
-
-    let a = world.entity().set(Position { x: 10, y: 20 }).with(|| {
-        world.entity_named("X");
-    });
-
-    let b = world
-        .entity()
-        .set(Position { x: 30, y: 40 })
-        .with_first(Likes::id(), || {
-            world.entity_named("Y");
-        });
-
-    let c = world
-        .entity()
-        .set(Position { x: 50, y: 60 })
-        .with_first(*flecs::IsA, || {
-            world.entity_named("Z");
-        });
-
-    a.get::<&Position>(|pos| {
-        assert_eq!(pos.x, 10);
-        assert_eq!(pos.y, 20);
-    });
-
-    b.get::<&Position>(|pos| {
-        assert_eq!(pos.x, 30);
-        assert_eq!(pos.y, 40);
-    });
-
-    c.get::<&Position>(|pos| {
-        assert_eq!(pos.x, 50);
-        assert_eq!(pos.y, 60);
-    });
-
-    let x = world.lookup_recursive("X");
-    assert!(x.has(a));
-
-    let y = world.lookup_recursive("Y");
-    assert!(y.has((Likes::id(), b)));
-
-    let z = world.lookup_recursive("Z");
-    assert!(z.has((*flecs::IsA, c)));
-}
-
-#[test]
-fn with_before_builder_method() {
-    let world = World::new();
-
-    let a = world
-        .entity()
-        .with(|| {
-            world.entity_named("X");
-        })
-        .set(Position { x: 10, y: 20 });
-
-    let b = world
-        .entity()
-        .with_first(Likes::id(), || {
-            world.entity_named("Y");
-        })
-        .set(Position { x: 30, y: 40 });
-
-    let c = world
-        .entity()
-        .with_first(*flecs::IsA, || {
-            world.entity_named("Z");
-        })
-        .set(Position { x: 50, y: 60 });
-
-    a.get::<&Position>(|pos| {
-        assert_eq!(pos.x, 10);
-        assert_eq!(pos.y, 20);
-    });
-
-    b.get::<&Position>(|pos| {
-        assert_eq!(pos.x, 30);
-        assert_eq!(pos.y, 40);
-    });
-
-    c.get::<&Position>(|pos| {
-        assert_eq!(pos.x, 50);
-        assert_eq!(pos.y, 60);
-    });
-
-    let x = world.lookup_recursive("X");
-    assert!(x.has(a));
-
-    let y = world.lookup_recursive("Y");
-    assert!(y.has((Likes::id(), b)));
-
-    let z = world.lookup_recursive("Z");
-    assert!(z.has((*flecs::IsA, c)));
 }
 
 #[test]
@@ -3127,19 +2806,19 @@ fn get_obj_by_template() {
 fn create_named_twice_deferred() {
     let world = World::new();
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    let e1 = world.entity_named("e");
-    let e2 = world.entity_named("e");
+    let e1 = stage.entity_named("e");
+    let e2 = stage.entity_named("e");
 
-    let f1 = world.entity_named("p::f");
-    let f2 = world.entity_named("p::f");
+    let f1 = stage.entity_named("p::f");
+    let f2 = stage.entity_named("p::f");
 
-    world.entity_named("q").scope(|_w| {
-        world.entity_named("g");
+    stage.entity_named("q").scope(|_w| {
+        stage.entity_named("g");
     });
 
-    world.defer_end();
+    stage.merge();
 
     assert_eq!(e1.path().unwrap(), "::e");
     assert_eq!(f1.path().unwrap(), "::p::f");
@@ -3353,11 +3032,11 @@ fn entity_array() {
 fn entity_w_type_defer() {
     let world = World::new();
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    let e = world.entity_from::<Tag>();
+    let e = stage.entity_from::<Tag>();
 
-    world.defer_end();
+    stage.merge();
 
     assert_eq!(e.name(), "Tag");
     assert_eq!(e.symbol(), "flecs::common_test::Tag");
@@ -4109,10 +3788,10 @@ fn defer_on_replace_w_set() {
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 0));
 
     // First deferred set: component is new — on_replace must NOT fire.
-    world.defer_begin();
-    e.set(Position { x: 10, y: 20 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 0));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 0));
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 0));
 
     e.get::<&Position>(|p| {
@@ -4121,9 +3800,9 @@ fn defer_on_replace_w_set() {
     });
 
     // Second set: component exists — on_replace fires with valid prev.
-    world.defer_begin();
-    e.set(Position { x: 11, y: 21 });
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 11, y: 21 });
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
 }
 
@@ -4150,10 +3829,10 @@ fn defer_on_replace_w_set_twice() {
         });
 
     let e = world.entity();
-    world.defer_begin();
-    e.set(Position { x: 10, y: 20 });
-    e.set(Position { x: 11, y: 21 });
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+    e.mut_current_stage(stage).set(Position { x: 11, y: 21 });
+    stage.merge();
 
     e.get::<&Position>(|p| {
         assert_eq!(p.x, 11);
@@ -4198,10 +3877,10 @@ fn defer_on_replace_w_set_existing() {
         });
 
     let e = world.entity().add(Position::id());
-    world.defer_begin();
-    e.set(Position { x: 10, y: 20 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
 
     e.get::<&Position>(|p| {
@@ -4247,12 +3926,12 @@ fn defer_on_replace_w_set_existing_twice() {
         });
 
     let e = world.entity().add(Position::id());
-    world.defer_begin();
-    e.set(Position { x: 10, y: 20 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
-    e.set(Position { x: 11, y: 21 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
+    e.mut_current_stage(stage).set(Position { x: 11, y: 21 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
 
     e.get::<&Position>(|p| {
@@ -4284,10 +3963,10 @@ fn defer_on_replace_w_set_batched() {
         });
 
     let e = world.entity();
-    world.defer_begin();
-    e.set(Position { x: 10, y: 20 });
-    e.add(Velocity::id());
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+    e.mut_current_stage(stage).add(Velocity::id());
+    stage.merge();
 
     e.get::<&Position>(|p| {
         assert_eq!(p.x, 10);
@@ -4319,11 +3998,11 @@ fn defer_on_replace_w_set_batched_twice() {
         });
 
     let e = world.entity();
-    world.defer_begin();
-    e.set(Position { x: 10, y: 20 });
-    e.set(Position { x: 11, y: 21 });
-    e.add(Velocity::id());
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+    e.mut_current_stage(stage).set(Position { x: 11, y: 21 });
+    e.mut_current_stage(stage).add(Velocity::id());
+    stage.merge();
 
     e.get::<&Position>(|p| {
         assert_eq!(p.x, 11);
@@ -4410,11 +4089,11 @@ fn defer_on_replace_w_set_batched_existing() {
         });
 
     let e = world.entity().add(Position::id());
-    world.defer_begin();
-    e.set(Position { x: 10, y: 20 });
-    e.add(Velocity::id());
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+    e.mut_current_stage(stage).add(Velocity::id());
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
 
     e.get::<&Position>(|p| {
@@ -4461,13 +4140,13 @@ fn defer_on_replace_w_set_batched_existing_twice() {
         });
 
     let e = world.entity().add(Position::id());
-    world.defer_begin();
-    e.set(Position { x: 10, y: 20 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
-    e.set(Position { x: 11, y: 21 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
-    e.add(Velocity::id());
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
+    e.mut_current_stage(stage).set(Position { x: 11, y: 21 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
+    e.mut_current_stage(stage).add(Velocity::id());
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
 
     e.get::<&Position>(|p| {
@@ -4500,9 +4179,9 @@ fn defer_on_replace_w_assign() {
         });
 
     let e = world.entity();
-    world.defer_begin();
+    let stage = world.stage(0);
     // This should panic because Position is not yet present
-    e.assign(Position { x: 10, y: 20 });
+    e.mut_current_stage(stage).assign(Position { x: 10, y: 20 });
 }
 
 #[test]
@@ -4542,10 +4221,10 @@ fn defer_on_replace_w_assign_existing() {
         });
 
     let e = world.entity().add(Position::id());
-    world.defer_begin();
-    e.assign(Position { x: 10, y: 20 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).assign(Position { x: 10, y: 20 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
 
     e.get::<&Position>(|p| {
@@ -4591,12 +4270,12 @@ fn defer_on_replace_w_assign_existing_twice() {
         });
 
     let e = world.entity().add(Position::id());
-    world.defer_begin();
-    e.assign(Position { x: 10, y: 20 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
-    e.assign(Position { x: 11, y: 21 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).assign(Position { x: 10, y: 20 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
+    e.mut_current_stage(stage).assign(Position { x: 11, y: 21 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
 
     e.get::<&Position>(|p| {
@@ -4642,11 +4321,11 @@ fn defer_on_replace_w_assign_batched_existing() {
         });
 
     let e = world.entity().add(Position::id());
-    world.defer_begin();
-    e.assign(Position { x: 10, y: 20 });
-    e.add(Velocity::id());
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).assign(Position { x: 10, y: 20 });
+    e.mut_current_stage(stage).add(Velocity::id());
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
 
     e.get::<&Position>(|p| {
@@ -4693,13 +4372,13 @@ fn defer_on_replace_w_assign_batched_existing_twice() {
         });
 
     let e = world.entity().add(Position::id());
-    world.defer_begin();
-    e.assign(Position { x: 10, y: 20 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
-    e.assign(Position { x: 11, y: 21 });
-    world.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
-    e.add(Velocity::id());
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).assign(Position { x: 10, y: 20 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 1));
+    e.mut_current_stage(stage).assign(Position { x: 11, y: 21 });
+    stage.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
+    e.mut_current_stage(stage).add(Velocity::id());
+    stage.merge();
     world.get::<&Flags>(|f| assert_eq!(f.invoked, 2));
 
     e.get::<&Position>(|p| {
@@ -5922,10 +5601,10 @@ fn defer_assign_w_on_set_hook() {
     let e = world.entity().add(Position::id());
     world.get::<&InvokedCount>(|c| assert_eq!(c.0, 0));
 
-    world.defer_begin();
-    e.assign(Position { x: 10, y: 20 });
-    world.get::<&InvokedCount>(|c| assert_eq!(c.0, 0));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).assign(Position { x: 10, y: 20 });
+    stage.get::<&InvokedCount>(|c| assert_eq!(c.0, 0));
+    stage.merge();
 
     world.get::<&InvokedCount>(|c| assert_eq!(c.0, 1));
     e.get::<&Position>(|p| {
@@ -5952,10 +5631,10 @@ fn defer_assign_w_on_set_observer() {
     let e = world.entity().add(Position::id());
     world.get::<&InvokedCount>(|c| assert_eq!(c.0, 0));
 
-    world.defer_begin();
-    e.assign(Position { x: 10, y: 20 });
-    world.get::<&InvokedCount>(|c| assert_eq!(c.0, 0));
-    world.defer_end();
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).assign(Position { x: 10, y: 20 });
+    stage.get::<&InvokedCount>(|c| assert_eq!(c.0, 0));
+    stage.merge();
 
     world.get::<&InvokedCount>(|c| assert_eq!(c.0, 1));
     e.get::<&Position>(|p| {
@@ -5980,10 +5659,10 @@ fn defer_assign_w_change_detect() {
     q.each(|_| {});
     assert!(!q.is_changed());
 
-    world.defer_begin();
-    e.assign(Position { x: 10, y: 20 });
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).assign(Position { x: 10, y: 20 });
     assert!(!q.is_changed());
-    world.defer_end();
+    stage.merge();
 
     assert!(q.is_changed());
     q.each(|_| {});
@@ -6306,9 +5985,9 @@ fn defer_ensure() {
     let world = World::new();
     let e = world.entity();
     {
-        world.defer_begin();
-        e.set(Position { x: 10, y: 20 });
-        world.defer_end();
+        let stage = world.stage(0);
+        e.mut_current_stage(stage).set(Position { x: 10, y: 20 });
+        stage.merge();
     }
     e.try_get::<&Position>(|p| {
         assert_eq!(p.x, 10);
@@ -6322,10 +6001,10 @@ fn defer_new_w_deferred_scope_nested_name() {
     let world = World::new();
     let mut e = world.entity();
     let mut parent = world.entity();
-    world.defer(|| {
-        parent = world.entity_named("Parent");
+    world.defer(|stage| {
+        parent = world.entity_from_id(stage.entity_named("Parent"));
         parent.scope(|_w| {
-            e = world.entity_named("Foo::Bar");
+            e = world.entity_from_id(stage.entity_named("Foo::Bar"));
             assert!(e.id() != 0);
         });
     });
@@ -7192,14 +6871,14 @@ fn defer_set_parent() {
 
     let parent = world.entity();
 
-    world.defer_begin();
-    let child = world.entity().set(flecs::Parent {
+    let stage = world.stage(0);
+    let child = stage.entity().set(flecs::Parent {
         value: *parent.id(),
     });
 
     assert!(!child.has(id::<flecs::Parent>()));
     assert!(!child.has(ecs_value_pair(flecs::ParentDepth::ID, 1)));
-    world.defer_end();
+    stage.merge();
 
     assert!(child.has(id::<flecs::Parent>()));
     assert!(child.has(ecs_value_pair(flecs::ParentDepth::ID, 1)));
@@ -7257,15 +6936,15 @@ fn defer_set_change_parent() {
         assert_eq!(p.value, *parent.id());
     });
 
-    world.defer_begin();
-    child.set(flecs::Parent {
+    let stage = world.stage(0);
+    child.mut_current_stage(stage).set(flecs::Parent {
         value: *parent_2.id(),
     });
 
     assert!(child.has(id::<flecs::Parent>()));
     assert!(child.has(ecs_value_pair(flecs::ParentDepth::ID, 1)));
     assert!(!child.has(ecs_value_pair(flecs::ParentDepth::ID, 2)));
-    world.defer_end();
+    stage.merge();
 
     assert!(child.has(id::<flecs::Parent>()));
     assert!(child.has(ecs_value_pair(flecs::ParentDepth::ID, 2)));
@@ -7323,15 +7002,15 @@ fn defer_assign_parent() {
         assert_eq!(p.value, *parent.id());
     });
 
-    world.defer_begin();
-    child.assign(flecs::Parent {
+    let stage = world.stage(0);
+    child.mut_current_stage(stage).assign(flecs::Parent {
         value: *parent_2.id(),
     });
 
     assert!(child.has(id::<flecs::Parent>()));
     assert!(child.has(ecs_value_pair(flecs::ParentDepth::ID, 1)));
     assert!(!child.has(ecs_value_pair(flecs::ParentDepth::ID, 2)));
-    world.defer_end();
+    stage.merge();
 
     assert!(child.has(id::<flecs::Parent>()));
     assert!(child.has(ecs_value_pair(flecs::ParentDepth::ID, 2)));
@@ -7424,12 +7103,12 @@ fn defer_set_parent_to_deleted() {
     let parent = world.entity();
     let child = world.entity();
 
-    world.defer_begin();
-    parent.destruct();
-    child.set(flecs::Parent {
+    let stage = world.stage(0);
+    parent.mut_current_stage(stage).destruct();
+    child.mut_current_stage(stage).set(flecs::Parent {
         value: *parent.id(),
     });
-    world.defer_end();
+    stage.merge();
 
     assert!(!parent.is_alive());
     assert!(!child.is_alive());
@@ -7443,14 +7122,16 @@ fn defer_set_parent_to_deleted_batched() {
     let parent = world.entity();
     let child = world.entity();
 
-    world.defer_begin();
-    parent.destruct();
-    child.set(Position { x: 10, y: 20 });
-    child.set(flecs::Parent {
+    let stage = world.stage(0);
+    parent.mut_current_stage(stage).destruct();
+    child
+        .mut_current_stage(stage)
+        .set(Position { x: 10, y: 20 });
+    child.mut_current_stage(stage).set(flecs::Parent {
         value: *parent.id(),
     });
-    child.set(Velocity { x: 1, y: 2 });
-    world.defer_end();
+    child.mut_current_stage(stage).set(Velocity { x: 1, y: 2 });
+    stage.merge();
 
     assert!(!parent.is_alive());
     assert!(!child.is_alive());
@@ -7465,12 +7146,12 @@ fn defer_set_existing_parent_to_deleted() {
     let parent_b = world.entity();
     let child = world.entity_with_parent(parent_a);
 
-    world.defer_begin();
-    parent_b.destruct();
-    child.set(flecs::Parent {
+    let stage = world.stage(0);
+    parent_b.mut_current_stage(stage).destruct();
+    child.mut_current_stage(stage).set(flecs::Parent {
         value: *parent_b.id(),
     });
-    world.defer_end();
+    stage.merge();
 
     assert!(parent_a.is_alive());
     assert!(!parent_b.is_alive());
@@ -7486,14 +7167,16 @@ fn defer_set_existing_parent_to_deleted_batched() {
     let parent_b = world.entity();
     let child = world.entity_with_parent(parent_a);
 
-    world.defer_begin();
-    parent_b.destruct();
-    child.set(Position { x: 10, y: 20 });
-    child.set(flecs::Parent {
+    let stage = world.stage(0);
+    parent_b.mut_current_stage(stage).destruct();
+    child
+        .mut_current_stage(stage)
+        .set(Position { x: 10, y: 20 });
+    child.mut_current_stage(stage).set(flecs::Parent {
         value: *parent_b.id(),
     });
-    child.set(Velocity { x: 1, y: 2 });
-    world.defer_end();
+    child.mut_current_stage(stage).set(Velocity { x: 1, y: 2 });
+    stage.merge();
 
     assert!(parent_a.is_alive());
     assert!(!parent_b.is_alive());
@@ -7509,12 +7192,12 @@ fn defer_assign_parent_to_deleted() {
     let parent_b = world.entity();
     let child = world.entity_with_parent(parent_a);
 
-    world.defer_begin();
-    parent_b.destruct();
-    child.assign(flecs::Parent {
+    let stage = world.stage(0);
+    parent_b.mut_current_stage(stage).destruct();
+    child.mut_current_stage(stage).assign(flecs::Parent {
         value: *parent_b.id(),
     });
-    world.defer_end();
+    stage.merge();
 
     assert!(parent_a.is_alive());
     assert!(!parent_b.is_alive());
@@ -7530,14 +7213,16 @@ fn defer_assign_parent_to_deleted_batched() {
     let parent_b = world.entity();
     let child = world.entity_with_parent(parent_a);
 
-    world.defer_begin();
-    parent_b.destruct();
-    child.set(Position { x: 10, y: 20 });
-    child.assign(flecs::Parent {
+    let stage = world.stage(0);
+    parent_b.mut_current_stage(stage).destruct();
+    child
+        .mut_current_stage(stage)
+        .set(Position { x: 10, y: 20 });
+    child.mut_current_stage(stage).assign(flecs::Parent {
         value: *parent_b.id(),
     });
-    child.set(Velocity { x: 1, y: 2 });
-    world.defer_end();
+    child.mut_current_stage(stage).set(Velocity { x: 1, y: 2 });
+    stage.merge();
 
     assert!(parent_a.is_alive());
     assert!(!parent_b.is_alive());

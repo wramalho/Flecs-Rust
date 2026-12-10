@@ -464,8 +464,8 @@ fn observers_observer_execution_27() {
     // Observer is invoked as part of operation
     e.set(Position { x: 10.0, y: 20.0 });
 
-    world.defer_begin();
-    e.set(Position { x: 20.0, y: 30.0 });
+    let stage = world.stage(0);
+    e.mut_current_stage(stage).set(Position { x: 20.0, y: 30.0 });
     // Operation is delayed until here, observer is also invoked here
-    world.defer_end();
+    stage.merge();
 }

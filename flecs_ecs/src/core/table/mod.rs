@@ -229,15 +229,15 @@ impl<'a> TableRange<'a> {
 
 /// RAII guard providing read access to the entity ids of a table (range).
 ///
-/// While the guard is alive, the world is kept in deferred mode: structural
-/// changes (creating, deleting or moving entities) are queued and applied when
-/// the guard is dropped, so the entity array cannot be reallocated or freed
-/// while it is borrowed.
+/// While the guard is alive the table is locked: a structural change to it
+/// (creating, deleting or moving its entities) through the world panics, so
+/// the entity array cannot be reallocated or freed while it is borrowed.
+/// Queue such changes on a stage (`world.defer(|stage| ..)`) instead.
 ///
 /// Dereferences to `&[Entity]`.
 pub struct TableEntities<'a> {
     slice: &'a [Entity],
-    world: WorldRef<'a>,
+    _storage: StorageLock,
 }
 
 impl core::ops::Deref for TableEntities<'_> {
@@ -249,18 +249,11 @@ impl core::ops::Deref for TableEntities<'_> {
     }
 }
 
-impl Drop for TableEntities<'_> {
-    fn drop(&mut self) {
-        self.world.defer_end();
-    }
-}
-
 /// RAII guard providing mutable access to a table column (component array).
 ///
-/// While the guard is alive, the world is kept in deferred mode: structural
-/// changes (creating, deleting or moving entities) are queued and applied when
-/// the guard is dropped, so the column storage cannot be reallocated or freed
-/// while it is borrowed. When the `flecs_safety_locks` feature (part of the
+/// While the guard is alive the table is locked: a structural change to it
+/// through the world panics, so the column storage cannot be reallocated or
+/// freed while it is borrowed. Queue such changes on a stage instead. When the `flecs_safety_locks` feature (part of the
 /// default features) is enabled, a write lock is additionally held on the
 /// column for the lifetime of the guard: constructing a second guard (or
 /// field accessor) for the same column while one is alive panics instead of
@@ -269,7 +262,7 @@ impl Drop for TableEntities<'_> {
 /// Dereferences to `&[T]` / `&mut [T]`.
 pub struct TableColumnMut<'a, T> {
     slice: &'a mut [T],
-    world: WorldRef<'a>,
+    _storage: StorageLock,
     #[cfg(feature = "flecs_safety_locks")]
     table: NonNull<sys::ecs_table_t>,
     #[cfg(feature = "flecs_safety_locks")]
@@ -314,15 +307,16 @@ impl<'a, T> TableColumnMut<'a, T> {
             }
             (stage_id, multithreaded)
         };
-        world.defer_begin();
+        let mut storage = StorageLock::new(world);
+        storage.lock_table(_table.as_ptr());
         // SAFETY: caller guarantees ptr/count describe the column array. The
-        // world stays in deferred mode until this guard is dropped, so the
-        // array cannot be reallocated or freed while the slice is alive, and
+        // table stays locked until this guard is dropped, so the array cannot
+        // be reallocated or freed while the slice is alive, and
         // the column write lock prevents aliased access through other guards.
         let slice = unsafe { core::slice::from_raw_parts_mut(ptr, count) };
         Self {
             slice,
-            world,
+            _storage: storage,
             #[cfg(feature = "flecs_safety_locks")]
             table: _table,
             #[cfg(feature = "flecs_safety_locks")]
@@ -353,7 +347,6 @@ impl<T> core::ops::DerefMut for TableColumnMut<'_, T> {
 
 impl<T> Drop for TableColumnMut<'_, T> {
     fn drop(&mut self) {
-        self.world.defer_end();
         #[cfg(feature = "flecs_safety_locks")]
         {
             if self.multithreaded {
@@ -393,29 +386,35 @@ pub trait TableOperations<'a>: IntoTable {
     /// For a [`TableRange`] this returns the entities within
     /// `[offset, offset + count)`.
     ///
-    /// The returned guard keeps the world in deferred mode: structural changes
-    /// are queued and applied when the guard is dropped, so the entity array
-    /// stays valid while it is borrowed.
+    /// The returned guard keeps the table locked, so the entity array stays
+    /// valid while it is borrowed (see [`TableEntities`]).
     fn entities(&self) -> TableEntities<'a> {
         let world = self.world();
-        world.defer_begin();
         let table = self.table_ptr_mut();
+        let mut storage = StorageLock::new(world);
+        storage.lock_table(table);
         // SAFETY: table_ptr_mut points to the live table backing this range.
         let entities = unsafe { sys::ecs_table_entities(table) };
         if entities.is_null() {
-            return TableEntities { slice: &[], world };
+            return TableEntities {
+                slice: &[],
+                _storage: storage,
+            };
         }
         // SAFETY: table_ptr_mut points to the live table backing this range.
         let table_count = unsafe { sys::ecs_table_count(table) }.max(0) as usize;
         let offset = (self.offset().max(0) as usize).min(table_count);
         let count = (self.count().max(0) as usize).min(table_count - offset);
         // SAFETY: entities points to `table_count` valid entity ids and
-        // offset + count <= table_count. The world stays in deferred mode
-        // until the guard is dropped, so the array cannot be reallocated or
-        // freed while the slice is alive.
+        // offset + count <= table_count. The table stays locked until the
+        // guard is dropped, so the array cannot be reallocated or freed while
+        // the slice is alive.
         let slice =
             unsafe { core::slice::from_raw_parts((entities as *const Entity).add(offset), count) };
-        TableEntities { slice, world }
+        TableEntities {
+            slice,
+            _storage: storage,
+        }
     }
 
     fn clear_entities(&self) {
@@ -552,7 +551,7 @@ pub trait TableOperations<'a>: IntoTable {
     /// Get mutable access to a components array from the table by component type.
     ///
     /// The returned guard dereferences to `&mut [T]`. While it is alive the
-    /// world is kept in deferred mode (structural changes are queued) and,
+    /// table is locked (structural changes to it panic) and,
     /// when the `flecs_safety_locks` feature (part of the default features)
     /// is enabled, a write lock is held on the column: obtaining a second
     /// mutable guard or field accessor for the same column panics instead of
@@ -763,9 +762,8 @@ impl<'a> TableOperations<'a> for TableRange<'a> {
 /// Table locks can be used to build safe iterators where it is guaranteed that
 /// the contents of a table are not modified while it is being iterated.
 ///
-/// The operation only works when called on the world, and has no side effects
-/// when called on a stage. The assumption is that when called on a stage,
-/// operations are deferred already.
+/// Flecs ignores locks taken through a stage, so the lock is always taken on
+/// the actual world, also when a callback passes its stage.
 pub(crate) struct TableLock<'a> {
     world: WorldRef<'a>,
     table: NonNull<sys::ecs_table_t>,
@@ -773,13 +771,11 @@ pub(crate) struct TableLock<'a> {
 
 impl<'a> TableLock<'a> {
     pub fn new(world: impl WorldProvider<'a>, table: NonNull<sys::ecs_table_t>) -> Self {
+        let world = world.world().real_world();
         // SAFETY: caller supplies a valid world and a NonNull table pointer
         // owned by that world.
         unsafe { sys::ecs_table_lock(world.world_ptr_mut(), table.as_ptr()) };
-        Self {
-            world: world.world(),
-            table,
-        }
+        Self { world, table }
     }
 }
 

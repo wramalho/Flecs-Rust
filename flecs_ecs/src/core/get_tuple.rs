@@ -473,6 +473,11 @@ or use `Option<{}> instead to handle individual cases.",
         #[cfg(feature = "flecs_safety_locks")] safety_info: &mut [SafetyInfo],
     ) -> bool;
 
+    /// Locks the tables storing the singleton components of this tuple, so
+    /// they stay in place while a `World::get` closure borrows them.
+    #[doc(hidden)]
+    fn lock_singleton_storage<'a>(world: impl WorldProvider<'a>, lock: &mut StorageLock);
+
     fn create_tuple<'a>(array_components: &[*mut c_void]) -> Self::TupleType<'a>;
 }
 
@@ -522,6 +527,11 @@ where
         }
 
         has_all_components
+    }
+
+    fn lock_singleton_storage<'a>(world: impl WorldProvider<'a>, lock: &mut StorageLock) {
+        let world = world.world();
+        lock.lock_entity(<<A::OnlyType as ComponentOrPairId>::First>::entity_id(world));
     }
 
     fn populate_array_ptrs_singleton<'a, const SHOULD_PANIC: bool>(
@@ -660,6 +670,13 @@ macro_rules! impl_get_tuple {
 
 
             #[allow(unused)]
+            fn lock_singleton_storage<'a>(world: impl WorldProvider<'a>, lock: &mut StorageLock) {
+                let world_ref = world.world();
+                $(
+                    lock.lock_entity(<<$t::OnlyType as ComponentOrPairId>::First>::entity_id(world_ref));
+                )*
+            }
+
             fn populate_array_ptrs_singleton<'a, const SHOULD_PANIC: bool>(
                 world: impl WorldProvider<'a>, components: &mut [*mut c_void], #[cfg(feature = "flecs_safety_locks")] safety_info : &mut [SafetyInfo]
             ) -> bool {

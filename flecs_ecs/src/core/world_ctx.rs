@@ -13,6 +13,9 @@ use std::sync::Mutex;
 
 pub(crate) struct WorldCtx {
     query_ref_count: Cell<i32>,
+    /// Nesting depth of [`World::defer`] scopes on the main stage; the
+    /// outermost scope merges.
+    pub(crate) defer_depth: Cell<u32>,
     pub(crate) components: FlecsIdMap,
     pub(crate) components_array: FlecsArray,
     // Atomic because `QueryHandle::drop` reads it from other threads.
@@ -28,6 +31,7 @@ impl WorldCtx {
     pub(crate) fn new() -> Self {
         Self {
             query_ref_count: Cell::new(0),
+            defer_depth: Cell::new(0),
             components: Default::default(),
             components_array: vec![0; 500],
             is_panicking: core::sync::atomic::AtomicBool::new(false),

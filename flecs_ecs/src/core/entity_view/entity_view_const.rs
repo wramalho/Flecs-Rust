@@ -7,7 +7,6 @@ use core::{
 use crate::sys;
 use flecs_ecs::core::*;
 use flecs_ecs_derive::extern_abi;
-use sys::ecs_rust_get_with as ecs_get_with;
 
 #[cfg(feature = "std")]
 extern crate std;
@@ -183,7 +182,7 @@ impl<'a> EntityView<'a> {
     pub(crate) fn new(world: impl WorldProvider<'a>) -> Self {
         let world_ptr = world.world_ptr_mut();
         assert_not_in_multithreaded_phase(world_ptr);
-        let id = if unsafe { sys::ecs_get_scope(world_ptr) == 0 && ecs_get_with(world_ptr) == 0 } {
+        let id = if unsafe { sys::ecs_get_scope(world_ptr) == 0 } {
             unsafe { sys::ecs_new(world_ptr) }
         } else {
             let desc = sys::ecs_entity_desc_t::default();
@@ -492,9 +491,9 @@ impl<'a> EntityView<'a> {
     /// let entity = world.entity();
     /// assert!(entity.is_alive());
     ///
-    /// world.defer(|| {
-    ///     entity.destruct(); // Deferred deletion
-    ///     assert!(entity.is_alive()); // still alive since deferred
+    /// world.defer(|stage| {
+    ///     entity.mut_current_stage(stage).destruct(); // queued on the stage
+    ///     assert!(entity.is_alive()); // still alive until the stage merges
     /// });
     ///
     /// assert!(!entity.is_alive());
@@ -1303,7 +1302,7 @@ pub trait EntityViewGet<'a, Return>: WorldProvider<'a> + Sized {
     /// - This will panic if within the callback you do any operation that could invalidate the reference.
     ///   This happens when the entity is moved to a different table in memory. Such as adding, removing components or
     ///   creating/deleting entities where the entity belongs to the same table (which could cause a table grow operation).
-    ///   In case you need to do such operations, you can either do it after the get operation or defer the world with `world.defer_begin()`.
+    ///   In case you need to do such operations, you can either do it after the get operation or queue them on a stage with `world.defer(|stage| ..)`.
     ///
     /// # Returns
     ///
@@ -1382,7 +1381,7 @@ pub trait EntityViewGet<'a, Return>: WorldProvider<'a> + Sized {
     /// - This will panic if within the callback you do any operation that could invalidate the reference.
     ///   This happens when the entity is moved to a different table in memory. Such as adding, removing components or
     ///   creating/deleting entities where the entity belongs to the same table (which could cause a table grow operation).
-    ///   In case you need to do such operations, you can either do it after the get operation or defer the world with `world.defer_begin()`.
+    ///   In case you need to do such operations, you can either do it after the get operation or queue them on a stage with `world.defer(|stage| ..)`.
     ///
     /// - `get` assumes when not using `Option` wrapper, that the entity has the component.
     ///   This will panic if the entity does not have the component. If unsure, use `Option` wrapper or `try_get` function instead.
@@ -1451,6 +1450,8 @@ impl<'a, Return> EntityViewGet<'a, Return> for EntityView<'a> {
 
         // SAFETY: record was just looked up for self.id on this world.
         let tuple_data = unsafe { T::create_ptrs::<false>(self.world, self.id, record) };
+        let mut _storage = StorageLock::new(self.world);
+        _storage.lock_entity(*self.id);
         let has_all_components = tuple_data.has_all_components();
 
         if has_all_components {
@@ -1478,9 +1479,7 @@ impl<'a, Return> EntityViewGet<'a, Return> for EntityView<'a> {
 
             #[cfg(not(feature = "flecs_safety_locks"))]
             {
-                let _defer_guard = DeferGuard::new(self.world);
-                let ret = callback(tuple);
-                return Some(ret);
+                return Some(callback(tuple));
             }
         }
         None
@@ -1503,6 +1502,8 @@ impl<'a, Return> EntityViewGet<'a, Return> for EntityView<'a> {
 
         // SAFETY: record was just looked up for self.id on this world.
         let tuple_data = unsafe { T::create_ptrs::<true>(self.world, self.id, record) };
+        let mut _storage = StorageLock::new(self.world);
+        _storage.lock_entity(*self.id);
         let tuple = tuple_data.get_tuple();
 
         #[cfg(feature = "flecs_safety_locks")]
@@ -1517,7 +1518,6 @@ impl<'a, Return> EntityViewGet<'a, Return> for EntityView<'a> {
 
         #[cfg(not(feature = "flecs_safety_locks"))]
         {
-            let _defer_guard = DeferGuard::new(self.world);
             callback(tuple)
         }
     }
@@ -2474,8 +2474,8 @@ impl EntityView<'_> {
     ///     height: i32,
     /// }
     ///
-    /// world.defer(|| {
-    ///     entity.enqueue(Resize {
+    /// world.defer(|stage| {
+    ///     entity.mut_current_stage(stage).enqueue(Resize {
     ///         width: 10,
     ///         height: 20,
     ///     });
@@ -2736,7 +2736,7 @@ impl EntityView<'_> {
             let empty = &mut *(empty as *mut Func);
 
             // SAFETY: iter's world and table pointers are valid for the duration of the callback.
-            let _table_lock = TableLockGuard::lock(sys::iter_world(&*iter), (*iter).table);
+            let _table_lock = TableLockGuard::lock((*iter).world, (*iter).table);
 
             // Entity observers match on a non-$this source, so iter.count is
             // 0; invoke once per event instead of once per table row.
@@ -2760,11 +2760,11 @@ impl EntityView<'_> {
             let empty = &mut *(empty as *mut Func);
 
             // SAFETY: iter's world and table pointers are valid for the duration of the callback.
-            let _table_lock = TableLockGuard::lock(sys::iter_world(&*iter), (*iter).table);
+            let _table_lock = TableLockGuard::lock((*iter).world, (*iter).table);
 
             // Entity observers match on a non-$this source, so iter.count is
             // 0; invoke once per event instead of once per table row.
-            let world = WorldRef::from_ptr(sys::iter_world(&*iter));
+            let world = WorldRef::from_ptr((*iter).stage);
             empty(&mut EntityView::new_from(
                 world,
                 sys::ecs_field_src(iter, 0),
@@ -2788,7 +2788,7 @@ impl EntityView<'_> {
             let empty = &mut *(empty as *mut Func);
 
             // SAFETY: iter's world and table pointers are valid for the duration of the callback.
-            let _table_lock = TableLockGuard::lock(sys::iter_world(&*iter), (*iter).table);
+            let _table_lock = TableLockGuard::lock((*iter).world, (*iter).table);
 
             // Entity observers match on a non-$this source, so iter.count is
             // 0; invoke once per event instead of once per table row.
@@ -2814,13 +2814,13 @@ impl EntityView<'_> {
             let empty = &mut *(empty as *mut Func);
 
             // SAFETY: iter's world and table pointers are valid for the duration of the callback.
-            let _table_lock = TableLockGuard::lock(sys::iter_world(&*iter), (*iter).table);
+            let _table_lock = TableLockGuard::lock((*iter).world, (*iter).table);
 
             // Entity observers match on a non-$this source, so iter.count is
             // 0; invoke once per event instead of once per table row.
             let data = (*iter).param as *mut C;
             let data_ref = &mut *data;
-            let world = WorldRef::from_ptr(sys::iter_world(&*iter));
+            let world = WorldRef::from_ptr((*iter).stage);
             empty(
                 &mut EntityView::new_from(world, sys::ecs_field_src(iter, 0)),
                 data_ref,
@@ -2867,28 +2867,6 @@ impl EntityView<'_> {
         unsafe {
             ptr::drop_in_place(ptr_struct);
         }
-    }
-}
-
-/// Calls `defer_begin` on construction and `defer_end` on drop, so the defer
-/// block is closed even when the user callback unwinds.
-#[cfg(not(feature = "flecs_safety_locks"))]
-struct DeferGuard<'w> {
-    world: WorldRef<'w>,
-}
-
-#[cfg(not(feature = "flecs_safety_locks"))]
-impl<'w> DeferGuard<'w> {
-    fn new(world: WorldRef<'w>) -> Self {
-        world.defer_begin();
-        Self { world }
-    }
-}
-
-#[cfg(not(feature = "flecs_safety_locks"))]
-impl Drop for DeferGuard<'_> {
-    fn drop(&mut self) {
-        self.world.defer_end();
     }
 }
 

@@ -224,7 +224,7 @@ where
     T: QueryTuple,
 {
     fn world(&self) -> WorldRef<'a> {
-        unsafe { WorldRef::from_ptr(sys::iter_world(&self.iter)) }
+        unsafe { WorldRef::from_ptr(self.iter.stage) }
     }
 }
 
@@ -399,6 +399,6 @@ where
     T: QueryTuple,
 {
     fn world(&self) -> WorldRef<'a> {
-        unsafe { WorldRef::from_ptr(sys::iter_world(&*self.parent.get())) }
+        unsafe { WorldRef::from_ptr((*self.parent.get()).stage) }
     }
 }

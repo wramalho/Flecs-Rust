@@ -8,6 +8,7 @@ pub(crate) mod id_map;
 mod log;
 #[cfg(feature = "flecs_safety_locks")]
 pub(crate) mod safety;
+pub(crate) mod storage_lock;
 pub mod traits;
 pub mod types;
 
@@ -18,6 +19,8 @@ pub(crate) use id_map::*;
 pub use log::*;
 #[cfg(feature = "flecs_safety_locks")]
 pub(crate) use safety::*;
+#[doc(hidden)]
+pub use storage_lock::StorageLock;
 #[doc(hidden)]
 pub use traits::*;
 #[doc(hidden)]

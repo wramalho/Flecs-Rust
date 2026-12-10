@@ -50,12 +50,16 @@ impl<'a, const IS_RUN: bool, P> TableIter<'a, IS_RUN, P>
 where
     P: ComponentId,
 {
-    /// The world. Can point to stage when in deferred/readonly mode.
+    /// The stage of this iteration (the world itself when iterating a query
+    /// on the world). Operations through it, and through the entity handles
+    /// returned by [`TableIter::entity`], are queued while a system, observer
+    /// or stage iteration runs, and applied when it ends.
     pub fn world(&self) -> WorldRef<'a> {
         self.world
     }
 
-    /// Actual world. Never points to a stage.
+    /// The actual world (never a stage). Operations through it execute
+    /// immediately; changing the tables being iterated panics.
     pub fn real_world(&self) -> WorldRef<'a> {
         unsafe { WorldRef::from_ptr(self.iter.world) }
     }
@@ -157,7 +161,7 @@ where
         if ptr.is_null() {
             panic!("no entity at row {row}");
         }
-        unsafe { EntityView::new_from(self.real_world(), *ptr) }
+        unsafe { EntityView::new_from(self.world(), *ptr) }
     }
 
     /// Obtain mutable handle to entity being iterated over.
@@ -170,7 +174,7 @@ where
         if ptr.is_null() {
             return None;
         }
-        Some(unsafe { EntityView::new_from(self.real_world(), *ptr) })
+        Some(unsafe { EntityView::new_from(self.world(), *ptr) })
     }
 
     /// Obtain entity id being iterated over. Can return Entity with id 0 if the entity at the specified row is not found.
@@ -2382,9 +2386,7 @@ where
             );
             let target = EntityView::new_from(
                 self.world(),
-                ecs_second(id, unsafe {
-                    WorldRef::from_ptr(sys::iter_world(&self.iter))
-                }),
+                ecs_second(id, unsafe { WorldRef::from_ptr(self.iter.stage) }),
             );
             func(target);
             i += 1;
@@ -2397,7 +2399,7 @@ where
             #[cfg(any(debug_assertions, feature = "flecs_force_enable_ecs_asserts"))]
             if self.iter.flags & sys::EcsIterIsValid != 0 && !self.iter.table.is_null() {
                 unsafe {
-                    sys::ecs_table_unlock(sys::iter_world(&self.iter), self.iter.table);
+                    sys::ecs_table_unlock(self.iter.stage, self.iter.table);
                 };
             }
         }
@@ -2421,7 +2423,7 @@ where
             {
                 if result && !self.iter.table.is_null() {
                     unsafe {
-                        sys::ecs_table_lock(sys::iter_world(&self.iter), self.iter.table);
+                        sys::ecs_table_lock(self.iter.stage, self.iter.table);
                     };
                 }
             }
@@ -2472,7 +2474,7 @@ where
         #[cfg(any(debug_assertions, feature = "flecs_force_enable_ecs_asserts"))]
         if self.iter.flags & sys::EcsIterIsValid != 0 && !self.iter.table.is_null() {
             unsafe {
-                sys::ecs_table_unlock(sys::iter_world(&self.iter), self.iter.table);
+                sys::ecs_table_unlock(self.iter.stage, self.iter.table);
             };
         }
 

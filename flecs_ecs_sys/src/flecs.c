@@ -3987,16 +3987,6 @@ struct ecs_stage_t {
     ecs_commands_t cmd_root;
     const ecs_stage_ensure_t *ensure_add;
 
-    /* [flecs-rust] Defer depth of the world handle (stage 0 only). Flecs 4.2
-     * removed world defer mode; the Rust binding keeps it (World::defer*) so
-     * that operations on the world are queued while borrows are live.
-     * Negative while suspended. */
-    int32_t rust_defer;
-
-    /* [flecs-rust] Id added to entities created with ecs_entity_init() (Rust
-     * World::with / EntityView::with). Removed from the Flecs 4.2 core. */
-    ecs_id_t rust_with;
-
     /* Thread context */
     ecs_world_t *thread_ctx;         /* Points to stage when used as a thread stage */
     ecs_world_t *world;              /* Reference to world */
@@ -4253,45 +4243,6 @@ struct ecs_world_t {
 
     ecs_vec_t fini_actions;          /* Callbacks to execute when world exits */
 };
-
-/* [flecs-rust] True if an operation on this world handle must be queued:
- * stages always queue; the world queues while the Rust binding defers it and,
- * as in 4.1, while it is readonly (operations go to stage 0, which 4.1 also
- * required to be single-threaded). */
-static FLECS_ALWAYS_INLINE bool flecs_is_deferred(
-    const ecs_world_t *world)
-{
-    if (flecs_poly_is(world, ecs_stage_t)) {
-        return true;
-    }
-    if (!world->stage_count) {
-        return false;
-    }
-    if (world->stages[0]->rust_defer > 0) {
-        return true;
-    }
-    if (ECS_BIT_IS_SET(world->flags, EcsWorldReadonly)) {
-        ecs_assert(!(world->flags & EcsWorldMultiThreaded),
-            ECS_INVALID_WHILE_READONLY,
-            "use the stage of the current thread while multithreaded");
-        return true;
-    }
-    return false;
-}
-
-/* [flecs-rust] Callbacks registered by the Rust binding (marked by a
- * callback_ctx/run_ctx) run with the world deferred, as all callbacks did in
- * 4.1: world operations from the callback, including through a captured world
- * handle, are queued until the enclosing operation, system run or frame ends,
- * so they cannot move entities out of storage the callback is iterating.
- * Callbacks of the C core itself are not affected. */
-bool flecs_rust_cb_begin(
-    const ecs_world_t *world,
-    bool is_binding_callback);
-
-void flecs_rust_cb_end(
-    const ecs_world_t *world,
-    bool begun);
 
 /* Get current stage. */
 ecs_stage_t* flecs_stage_from_world(
@@ -5913,6 +5864,14 @@ bool flecs_defer_cmd(
     if (deferred) {
         return true;
     }
+    /* [flecs-rust] An operation on the world while it is readonly (inside a
+     * frame) would modify storage that systems are iterating. Upstream only
+     * asserts this in debug builds; keep it checked in release. */
+    if (ECS_BIT_IS_SET(stage->world->flags, EcsWorldReadonly)) {
+        ecs_abort(ECS_INVALID_WHILE_READONLY,
+            "cannot modify the world while it is readonly (in a system): "
+            "pass the stage (it.world()) to the operation instead of the world");
+    }
     flecs_check_exclusive_world_access_write(stage->world);
     flecs_commands_begin(stage->world, stage);
     return false;
@@ -7497,11 +7456,9 @@ void flecs_invoke_hook(
     }
     (void)lock_table;
 
-    bool rust_cb = flecs_rust_cb_begin(world, it.callback_ctx != NULL);
     ECS_TABLE_LOCK(world, lock_table);
     hook(&it);
     ECS_TABLE_UNLOCK(world, lock_table);
-    flecs_rust_cb_end(world, rust_cb);
 
 }
 
@@ -7545,11 +7502,9 @@ void flecs_invoke_replace_hook(
     it.other_table = prev_table;
     it.set_fields = (1 << 2) - 1;
 
-    bool rust_cb = flecs_rust_cb_begin(world, it.callback_ctx != NULL);
     ECS_TABLE_LOCK(world, table);
     ti->hooks.on_replace(&it);
     ECS_TABLE_UNLOCK(world, table);
-    flecs_rust_cb_end(world, rust_cb);
 
 }
 
@@ -8933,7 +8888,7 @@ void flecs_add_id(
     ecs_entity_t entity,
     ecs_id_t component)
 {
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (flecs_defer_add(stage, deferred, entity, component)) {
         return;
@@ -8963,7 +8918,7 @@ void flecs_remove_id(
     ecs_entity_t entity,
     ecs_id_t component)
 {
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (flecs_defer_remove(stage, deferred, entity, component)) {
         return;
@@ -9277,7 +9232,7 @@ ecs_entity_t ecs_new_w_id(
             flecs_errstr(ecs_id_str(world, component)),
             flecs_id_invalid_reason(world, component))
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
 
     if (flecs_defer_cmd(stage, deferred)) {
@@ -9339,7 +9294,7 @@ static int flecs_entity_init_name(
     bool new_entity,
     bool name_assigned)
 {
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     const char *symbol = desc->symbol;
     if (symbol && (deferred || symbol[0])) {
         const char *existing = ecs_get_symbol(world, entity);
@@ -9381,7 +9336,7 @@ ecs_entity_t ecs_entity_init(
     ecs_check(desc->_canary == 0, ECS_INVALID_PARAMETER,
         "ecs_entity_desc_t is uninitialized, initialize to {0} before using");
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     ecs_entity_t scope = stage->scope;
     ecs_entity_t result = desc->id;
@@ -9519,12 +9474,6 @@ ecs_entity_t ecs_entity_init(
         world, result, ecs_id(EcsIdentifier), EcsName),
             ECS_INTERNAL_ERROR, NULL);
 
-    /* [flecs-rust] Apply the id set by ecs_rust_set_with() to new entities. */
-    if (new_entity && stage->rust_with) {
-        ecs_add_id(deferred ? (ecs_world_t*)stage : world, result,
-            stage->rust_with);
-    }
-
     if (flecs_entity_init_name(
         deferred ? (ecs_world_t*)stage : world, result, name, desc,
         scope, new_entity, name_assigned))
@@ -9658,7 +9607,7 @@ const ecs_entity_t* ecs_bulk_new_w_id(
     int32_t count)
 {
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
 
     const ecs_entity_t *ids;
@@ -9794,7 +9743,7 @@ void ecs_clear(
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
     ecs_check(ecs_is_valid(world, entity), ECS_INVALID_PARAMETER, NULL);
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (flecs_defer_clear(stage, deferred, entity)) {
         return;
@@ -9828,7 +9777,7 @@ void ecs_delete(
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
     ecs_check(entity != 0, ECS_INVALID_PARAMETER, NULL);
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (flecs_defer_delete(stage, deferred, entity)) {
         return;
@@ -9961,7 +9910,7 @@ ecs_entity_t ecs_clone(
         ECS_INVALID_PARAMETER, 
             "target entity for clone() cannot have components");
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (!dst) {
         dst = ecs_new(world);
@@ -10138,7 +10087,7 @@ ecs_get_ptr_t flecs_record_get_id(
     ecs_id_t component)
 {
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
-    world = ecs_get_world(world); /* [flecs-rust] accept a stage (4.2 observers/systems) */
+    world = ecs_get_world(world); /* [flecs-rust] accept a stage */
     flecs_poly_assert(world, ecs_world_t);
     flecs_assert_entity_valid(world, entity, "get");
     ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
@@ -10335,7 +10284,7 @@ void* ecs_ensure_id(
     flecs_assert_entity_valid(world, entity, "ensure");
     flecs_assert_component_valid(world, entity, component, "ensure");
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (flecs_defer_cmd(stage, deferred)) {
         return flecs_defer_ensure(
@@ -10380,7 +10329,7 @@ void* ecs_emplace_id(
         "(use set()/entity::replace())",
             flecs_errstr(ecs_id_str(world, component)));
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
 
     if (flecs_defer_cmd(stage, deferred)) {
@@ -10501,7 +10450,7 @@ void ecs_modified_id(
     flecs_assert_entity_valid(world, entity, "modified");
     flecs_assert_component_valid(world, entity, component, "modified");
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
 
     if (component < FLECS_HI_COMPONENT_ID) {
@@ -10609,7 +10558,7 @@ void ecs_set_id(
             "cannot set Parent component to 0 or to entity that is not alive");
     }
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
 
     if (flecs_defer_cmd(stage, deferred)) {
@@ -10665,7 +10614,7 @@ void ecs_enable_id(
     bool enable)
 {
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
 
     ecs_check(ecs_is_valid(world, entity), ECS_INVALID_PARAMETER, NULL);
@@ -11072,7 +11021,7 @@ ecs_entity_t ecs_new_w_parent(
     ecs_entity_t parent,
     const char *name)
 {
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     flecs_poly_assert(world, ecs_world_t);
     ecs_assert(!(world->flags & EcsWorldMultiThreaded), ECS_INVALID_OPERATION,
@@ -12618,7 +12567,7 @@ ecs_entity_t ecs_add_path_w_sep(
     /* If we're in deferred/readonly mode suspend it, so that the name index is
      * immediately updated. Without this, we could create multiple entities for
      * the same name in a single command queue. */
-    bool suspend_defer = flecs_is_deferred(world) && /* [flecs-rust] */
+    bool suspend_defer = ecs_is_stage(world) &&
         !(real_world->flags & EcsWorldMultiThreaded);
         
     ecs_entity_t cur = parent;
@@ -12789,7 +12738,7 @@ ecs_entity_t ecs_set_name(
         });
     }
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (deferred && name) {
         flecs_defer_path(stage, 0, entity, name);
@@ -15988,7 +15937,7 @@ void ecs_enqueue(
     ecs_world_t *world,
     ecs_event_desc_t *desc)
 {
-    if (!flecs_is_deferred(world)) { /* [flecs-rust] */
+    if (!ecs_is_stage(world)) {
         ecs_emit(world, desc);
         return;
     }
@@ -16330,8 +16279,6 @@ static void flecs_observer_invoke(
     ecs_observer_t *o,
     ecs_iter_t *it)
 {
-    bool rust_cb = flecs_rust_cb_begin(
-        it->world, o->callback_ctx != NULL || o->run_ctx != NULL);
     if (o->run) {
         it->next = flecs_default_next_callback;
         it->callback = o->callback;
@@ -16348,7 +16295,6 @@ static void flecs_observer_invoke(
         it->callback = callback;
         callback(it);
     }
-    flecs_rust_cb_end(it->world, rust_cb);
 }
 
 static void flecs_uni_observer_invoke(
@@ -16601,8 +16547,6 @@ static void flecs_multi_observer_invoke_user_it(
 
     ecs_entity_t old_system = flecs_stage_set_system(
         world->stages[0], o->entity);
-    bool rust_cb = flecs_rust_cb_begin(
-        it->world, o->callback_ctx != NULL || o->run_ctx != NULL);
     ECS_TABLE_LOCK(it->world, lock_table);
 
     if (o->run) {
@@ -16616,7 +16560,6 @@ static void flecs_multi_observer_invoke_user_it(
     }
 
     ECS_TABLE_UNLOCK(it->world, lock_table);
-    flecs_rust_cb_end(it->world, rust_cb);
     flecs_stage_set_system(world->stages[0], old_system);
 }
 
@@ -16786,8 +16729,6 @@ static void flecs_multi_observer_invoke_no_query(
         world->stages[0], o->entity);
     ecs_table_t *lock_table = flecs_observer_lock_table(it, it->table);
     (void)lock_table;
-    bool rust_cb = flecs_rust_cb_begin(
-        it->world, o->callback_ctx != NULL || o->run_ctx != NULL);
     ECS_TABLE_LOCK(it->world, lock_table);
 
     if (o->run) {
@@ -16798,7 +16739,6 @@ static void flecs_multi_observer_invoke_no_query(
     }
 
     ECS_TABLE_UNLOCK(it->world, lock_table);
-    flecs_rust_cb_end(it->world, rust_cb);
     flecs_stage_set_system(world->stages[0], old_system);
 }
 
@@ -18494,7 +18434,7 @@ void flecs_delete_with(
 {
     flecs_journal_begin(world, EcsJournalDeleteWith, id, NULL, NULL);
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (flecs_defer_on_delete_action(stage, deferred, id, EcsDelete, force_delete)) {
         return;
@@ -18519,7 +18459,7 @@ void ecs_remove_all(
 {
     flecs_journal_begin(world, EcsJournalRemoveAll, id, NULL, NULL);
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     if (flecs_defer_on_delete_action(stage, deferred, id, EcsRemove, false)) {
         return;
@@ -20521,10 +20461,6 @@ ecs_world_t* flecs_suspend_readonly(
     ecs_assert(!state->is_readonly || !(world->flags & EcsWorldMultiThreaded),
         ECS_INVALID_WHILE_READONLY, NULL);
     ECS_BIT_CLEAR(world->flags, EcsWorldReadonly);
-    /* [flecs-rust] Operations done while readonly is suspended (component
-     * registration, path/name setup) run immediately, as in 4.1. */
-    state->rust_defer = world->stages[0]->rust_defer;
-    world->stages[0]->rust_defer = 0;
     return world;
 }
 
@@ -20538,7 +20474,6 @@ void flecs_resume_readonly(
     }
     ECS_BIT_COND(world->flags, EcsWorldReadonly, state->is_readonly);
     world->stages[0]->scope = state->scope;
-    world->stages[0]->rust_defer = state->rust_defer; /* [flecs-rust] */
 }
 
 void ecs_merge(
@@ -25180,7 +25115,7 @@ ecs_cpp_get_mut_t ecs_cpp_set(
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
     ecs_check(ecs_is_alive(world, entity), ECS_INVALID_PARAMETER, NULL);
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     ecs_cpp_get_mut_t result;
 
@@ -25233,7 +25168,7 @@ ecs_cpp_get_mut_t ecs_cpp_assign(
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
     ecs_check(ecs_is_alive(world, entity), ECS_INVALID_PARAMETER, NULL);
 
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     ecs_cpp_get_mut_t result;
 
@@ -42747,6 +42682,15 @@ static void flecs_table_dtor_all(
 #define FLECS_LOCKED_STORAGE_MSG(operation) \
     "a " #operation " failed because the table is locked, to defer pass a stage to the operation instead of a world"
 
+/* [flecs-rust] Storage lock checks stay enabled in release builds. Upstream
+ * only asserts them in debug builds; in release a structural change to a
+ * table that is being iterated or borrowed is then undefined behavior, which
+ * the Rust binding must not allow from safe code. */
+#define flecs_check_unlocked(cond, msg)\
+    if (!(cond)) {\
+        ecs_abort(ECS_LOCKED_STORAGE, msg);\
+    }
+
 /* Cleanup table storage */
 static void flecs_table_fini_data(
     ecs_world_t *world,
@@ -42754,8 +42698,7 @@ static void flecs_table_fini_data(
     bool do_on_remove,
     bool deallocate)
 {
-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
-        FLECS_LOCKED_STORAGE_MSG("table data cleanup"));
+    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table data cleanup"));
 
     if (do_on_remove) {
         flecs_table_notify_on_remove(world, table);        
@@ -42892,7 +42835,7 @@ void flecs_table_fini(
     flecs_increment_table_version(world, table);
 
     bool is_root = table == &world->store.root;
-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, FLECS_LOCKED_STORAGE_MSG("table deletion"));
+    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table deletion"));
     ecs_assert((world->flags & EcsWorldFini) || !table->keep, ECS_INVALID_OPERATION, 
         "cannot delete table (still in use): '[%s]'",
         flecs_errstr(ecs_table_str(world, table)));
@@ -42973,8 +42916,7 @@ void flecs_table_reset(
     ecs_world_t *world,
     ecs_table_t *table)
 {
-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
-        FLECS_LOCKED_STORAGE_MSG("table reset"));
+    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table reset"));
     flecs_table_clear_edges(world, table);
 }
 
@@ -43144,8 +43086,7 @@ static FLECS_ALWAYS_INLINE int32_t flecs_table_grow_data(
     bool construct,
     bool on_add)
 {
-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE,
-        FLECS_LOCKED_STORAGE_MSG("table append"));
+    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table append"));
     flecs_table_check_sanity(table);
 
     int32_t count = table->data.count;
@@ -43276,8 +43217,7 @@ void flecs_table_delete(
 {
     ecs_assert(world != NULL, ECS_INTERNAL_ERROR, NULL);
     ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
-        FLECS_LOCKED_STORAGE_MSG("table delete"));
+    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table delete"));
 
     flecs_table_check_sanity(table);
 
@@ -43444,8 +43384,8 @@ void flecs_table_move(
 {
     ecs_assert(dst_table != NULL, ECS_INTERNAL_ERROR, NULL);
     ecs_assert(src_table != NULL, ECS_INTERNAL_ERROR, NULL);
-    ecs_assert(!dst_table->_->lock, ECS_LOCKED_STORAGE, FLECS_LOCKED_STORAGE_MSG("move"));
-    ecs_assert(!src_table->_->lock, ECS_LOCKED_STORAGE, FLECS_LOCKED_STORAGE_MSG("move"));
+    flecs_check_unlocked(!dst_table->_->lock, FLECS_LOCKED_STORAGE_MSG("move"));
+    flecs_check_unlocked(!src_table->_->lock, FLECS_LOCKED_STORAGE_MSG("move"));
 
     ecs_assert(src_index >= 0, ECS_INTERNAL_ERROR, NULL);
     ecs_assert(dst_index >= 0, ECS_INTERNAL_ERROR, NULL);
@@ -43545,8 +43485,7 @@ int32_t flecs_table_appendn(
     int32_t to_add,
     const ecs_entity_t *ids)
 {
-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
-        FLECS_LOCKED_STORAGE_MSG("table bulk append"));
+    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table bulk append"));
 
     /* Update entity index before calling hooks. */
     int32_t i;
@@ -43570,8 +43509,7 @@ bool flecs_table_shrink(
     ecs_table_t *table)
 {
     ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
-        FLECS_LOCKED_STORAGE_MSG("table shrink"));
+    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table shrink"));
     (void)world;
 
     flecs_table_check_sanity(table);
@@ -43637,8 +43575,7 @@ static void flecs_table_swap(
 {    
     (void)world;
 
-    ecs_assert(!table->_->lock, ECS_LOCKED_STORAGE, 
-        FLECS_LOCKED_STORAGE_MSG("table swap"));
+    flecs_check_unlocked(!table->_->lock, FLECS_LOCKED_STORAGE_MSG("table swap"));
     ecs_assert(row_1 >= 0, ECS_INTERNAL_ERROR, NULL);
     ecs_assert(row_2 >= 0, ECS_INTERNAL_ERROR, NULL);
 
@@ -43723,10 +43660,8 @@ void flecs_table_merge(
     ecs_table_t *dst_table,
     ecs_table_t *src_table)
 {
-    ecs_assert(!src_table->_->lock, ECS_LOCKED_STORAGE,
-        FLECS_LOCKED_STORAGE_MSG("table merge"));
-    ecs_assert(!dst_table->_->lock, ECS_LOCKED_STORAGE,
-        FLECS_LOCKED_STORAGE_MSG("table merge"));
+    flecs_check_unlocked(!src_table->_->lock, FLECS_LOCKED_STORAGE_MSG("table merge"));
+    flecs_check_unlocked(!dst_table->_->lock, FLECS_LOCKED_STORAGE_MSG("table merge"));
     flecs_table_check_sanity(src_table);
     flecs_table_check_sanity(dst_table);
 
@@ -72361,7 +72296,7 @@ static int flecs_script_update_impl(
     ecs_assert(code != NULL, ECS_INTERNAL_ERROR, NULL);
 
     int result = 0;
-    bool is_defer = flecs_is_deferred(world); /* [flecs-rust] covers readonly */
+    bool is_defer = ecs_is_stage(world) || ecs_stage_is_readonly(world);
     ecs_suspend_readonly_state_t srs;
     ecs_world_t *real_world = NULL;
     if (is_defer) {
@@ -77302,8 +77237,6 @@ ecs_entity_t flecs_run_system(
     ecs_entity_t old_system = flecs_stage_set_system(stage, system);
     ecs_iter_action_t action = system_data->action;
     it->callback = action;
-    bool rust_cb = flecs_rust_cb_begin(world,
-        system_data->callback_ctx != NULL || system_data->run_ctx != NULL);
 
     ecs_run_action_t run = system_data->run;
     if (run) {
@@ -77354,7 +77287,6 @@ ecs_entity_t flecs_run_system(
         }
     }
 
-    flecs_rust_cb_end(world, rust_cb);
     flecs_stage_set_system(stage, old_system);
 
     if (measure_time) {
@@ -77376,7 +77308,7 @@ ecs_entity_t ecs_run_worker(
     ecs_ftime_t delta_time,
     void *param)
 {
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     ecs_system_t *system_data = flecs_poly_get(world, system, ecs_system_t);
     ecs_assert(system_data != NULL, ECS_INVALID_PARAMETER, NULL);
@@ -77398,7 +77330,7 @@ ecs_entity_t ecs_run(
     ecs_ftime_t delta_time,
     void *param)
 {
-    bool deferred = flecs_is_deferred(world);
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     ecs_system_t *system_data = flecs_poly_get(world, system, ecs_system_t);
     ecs_assert(system_data != NULL, ECS_INVALID_PARAMETER, NULL);

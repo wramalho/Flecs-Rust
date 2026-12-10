@@ -683,13 +683,13 @@ fn event_enqueue_event() {
             count.set(count.get() + 1);
         });
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
     unsafe {
-        world.event_id(evt).add(id_a).entity(e1).enqueue(());
+        stage.event_id(evt).add(id_a).entity(e1).enqueue(());
     }
 
-    world.defer_end();
+    stage.merge();
 }
 
 #[test]
@@ -715,13 +715,13 @@ fn event_enqueue_entity_event() {
             }
         });
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
     unsafe {
         e1.enqueue_id(evt);
     }
 
-    world.defer_end();
+    stage.merge();
 }
 
 #[test]
@@ -747,7 +747,7 @@ fn event_enqueue_event_w_payload() {
             }
         });
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
     world
         .event::<Position>()
@@ -755,7 +755,7 @@ fn event_enqueue_event_w_payload() {
         .entity(e1)
         .enqueue(Position { x: 10, y: 20 });
 
-    world.defer_end();
+    stage.merge();
 }
 
 #[test]
@@ -773,11 +773,12 @@ fn event_enqueue_entity_event_w_payload() {
         count.set(count.get() + 1);
     });
 
-    world.defer_begin();
+    let stage = world.stage(0);
 
-    e1.enqueue(Position { x: 10, y: 20 });
+    e1.mut_current_stage(stage)
+        .enqueue(Position { x: 10, y: 20 });
 
-    world.defer_end();
+    stage.merge();
 }
 
 #[test]

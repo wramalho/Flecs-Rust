@@ -1587,8 +1587,8 @@ fn not_w_write() {
     let e = world.entity().add(A::id());
 
     let mut count = 0;
-    world.defer(|| {
-        q.each_iter(|it, i, ()| {
+    world.defer(|stage| {
+        q.iter_stage(stage).each_iter(|it, i, ()| {
             it.entity(i).add(B::id());
             count += 1;
         });
