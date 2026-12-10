@@ -128,4 +128,61 @@ impl World {
         let id = self.component_id_map::<T>();
         self.vector_id(id)
     }
+
+    /// Find the entity for an enum or bitmask constant with the provided value.
+    ///
+    /// The value is interpreted according to the underlying type of the enum.
+    /// For enums with an unsigned underlying type the value is reinterpreted
+    /// as an unsigned integer, so a constant with value `UINT64_MAX` can be
+    /// found by passing `-1`. This operation also works for bitmask types.
+    ///
+    /// # Arguments
+    ///
+    /// * `enum_type` - The enum (or bitmask) type.
+    /// * `value` - The constant value.
+    ///
+    /// # Returns
+    ///
+    /// The entity for the constant, or `None` if no constant was found.
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_constant_to_entity_id`
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use flecs_ecs::prelude::*;
+    ///
+    /// let world = World::new();
+    ///
+    /// let color = world.component_untyped_named("Color");
+    /// color
+    ///     .constant("Red", 0i32)
+    ///     .constant("Green", 1i32)
+    ///     .constant("Blue", 2i32);
+    ///
+    /// let green = world.constant_to_entity(color.id(), 1).unwrap();
+    /// assert_eq!(green.name(), "Green");
+    ///
+    /// assert!(world.constant_to_entity(color.id(), 7).is_none());
+    /// ```
+    pub fn constant_to_entity(
+        &self,
+        enum_type: impl IntoEntity,
+        value: i64,
+    ) -> Option<EntityView<'_>> {
+        let type_id = *enum_type.into_entity(self);
+
+        // SAFETY: the world pointer is valid for the lifetime of the world and
+        // `type_id` is an entity id owned by this world; the call only reads
+        // meta data and returns a possibly zero entity id.
+        let eid = unsafe { sys::ecs_constant_to_entity_id(self.world_ptr(), type_id, value) };
+
+        if eid == 0 {
+            None
+        } else {
+            Some(EntityView::new_from(self, eid))
+        }
+    }
 }
