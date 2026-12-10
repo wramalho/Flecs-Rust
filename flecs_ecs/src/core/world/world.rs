@@ -71,6 +71,9 @@ impl Default for World {
 
         world.init_builtin_components();
 
+        #[cfg(all(feature = "flecs_script_async", feature = "flecs_pipeline"))]
+        crate::addons::script::install_progress_tasks_system(&world);
+
         world
             .observer::<flecs::OnAdd, ()>()
             .with((flecs::With, flecs::Wildcard))
