@@ -533,7 +533,7 @@ impl_component_trait!(OneOf, ECS_ONE_OF);
 ///
 /// | Target | Description |
 /// |--------|-------------|
-/// | [`Copy`] | Copy component from base to instance (default) |
+/// | [`Copy`](struct@Copy) | Copy component from base to instance (default) |
 /// | [`Inherit`] | Inherit component from base |
 /// | [`DontInherit`] | Don't inherit (and don't copy) component from base |
 pub mod on_instantiate {
@@ -544,7 +544,7 @@ pub mod on_instantiate {
     ///
     /// By default, when an entity is instantiated, the components from the base entity (the `IsA` target) are copied
     /// to the instance. This behavior can be modified with the `OnInstantiate` trait, which can be used as pair in
-    /// combination with three targets: [`Copy`], [`Inherit`], or [`DontInherit`].
+    /// combination with three targets: [`Copy`](struct@Copy), [`Inherit`], or [`DontInherit`].
     #[derive(Debug, Default, Clone)]
     pub struct OnInstantiate;
 
@@ -582,7 +582,7 @@ pub mod on_instantiate {
 
     impl_component_trait!(Copy, ECS_COPY);
 
-    /// Renamed to [`Copy`] in Flecs 4.2 (same behavior).
+    /// Renamed to [`Copy`](struct@Copy) in Flecs 4.2 (same behavior).
     #[deprecated(note = "renamed to `flecs::Copy` in Flecs 4.2")]
     pub type Override = Copy;
 

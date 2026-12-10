@@ -746,9 +746,8 @@ impl World {
     /// stage, except that it does not allow reading from the world.
     ///
     /// Asynchronous stages are never merged automatically, and must therefore be
-    /// manually merged with the [`World::merge()`] function. It is not necessary to call
-    /// [`World::defer_begin()`] or [`World::defer_end()`] before and after enqueuing commands,
-    /// as an asynchronous stage unconditionally defers operations.
+    /// manually merged with the [`World::merge()`] function. Like every stage, an
+    /// asynchronous stage queues all operations made through it.
     ///
     /// The application must ensure that no commands are added to the stage while the
     /// stage is being merged.
