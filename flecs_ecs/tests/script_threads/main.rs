@@ -7,8 +7,8 @@ extern crate alloc;
 
 #[test]
 fn concurrent_script_errors_on_separate_worlds() {
-    use flecs_ecs::prelude::*;
     use alloc::sync::Arc;
+    use flecs_ecs::prelude::*;
     use std::sync::Barrier;
 
     const THREADS: usize = 16;
