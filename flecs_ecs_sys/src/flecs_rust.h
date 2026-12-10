@@ -4,6 +4,10 @@ typedef struct ecs_rust_set_t {
     void *ptr;
     bool call_modified;
     bool is_new;
+    /* Non-NULL when not deferred: call flecs_commands_end(world, stage)
+     * after writing *ptr and before ecs_modified_id. */
+    ecs_world_t *world;
+    ecs_stage_t *stage;
 } ecs_rust_set_t;
 
 FLECS_API

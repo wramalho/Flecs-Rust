@@ -131,9 +131,6 @@ impl Default for ecs_entity_desc_t {
             root_sep: core::ptr::null(),
             symbol: core::ptr::null(),
             use_low_id: Default::default(),
-            add: core::ptr::null(),
-            add_expr: core::ptr::null(),
-            set: core::ptr::null(),
             parent: Default::default(),
         }
     }
@@ -388,4 +385,20 @@ impl Default for crate::ecs_iter_to_json_desc_t {
             query: core::ptr::null_mut(),
         }
     }
+}
+
+/// Flecs 4.2 removed `ecs_record_find()`; this keeps its contract: accepts a
+/// world or a stage, returns the entity record or null.
+///
+/// # Safety
+/// `world` must be a valid world or stage pointer.
+#[inline]
+pub unsafe fn ecs_record_find(
+    world: *const crate::ecs_world_t,
+    entity: crate::ecs_entity_t,
+) -> *mut crate::ecs_record_t {
+    if world.is_null() || entity == 0 {
+        return core::ptr::null_mut();
+    }
+    unsafe { crate::flecs_entities_get(crate::ecs_get_world(world as *const _) as *const _, entity) }
 }

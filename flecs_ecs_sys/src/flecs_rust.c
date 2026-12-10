@@ -138,6 +138,16 @@ flecs_component_ptr_t flecs_rust_ensure(
         cr = flecs_components_get(world, component);
         dst = flecs_get_component_ptr(
             world, table, ECS_RECORD_TO_ROW(r->row), cr);
+
+        if (dst.ptr && (table->flags & EcsTableHasDerived)) {
+            /* If the table only stores a component that inherits from the
+             * requested component, add the requested component instead. */
+            const ecs_table_record_t *tr = flecs_component_get_table(cr, table);
+            if (tr && flecs_table_record_is_inherited(table, tr)) {
+                dst.ptr = NULL;
+            }
+        }
+
         if (dst.ptr) {
             ecs_assert(dst.ti->size == size, ECS_INTERNAL_ERROR, NULL);
             return dst;
@@ -154,9 +164,9 @@ flecs_component_ptr_t flecs_rust_ensure(
     }
     flecs_add_id_w_record(world, entity, r, component, emplace_id);
 
-    /* Flush so the pointer we're fetching is stable */
-    flecs_defer_end(world, world->stages[0]);
-    flecs_defer_begin(world, world->stages[0]);
+    /* Flush commands so the pointer we're fetching is stable */
+    flecs_commands_end(world, world->stages[0]);
+    flecs_commands_begin(world, world->stages[0]);
 
     if (!cr) {
         cr = flecs_components_get(world, component);
@@ -184,14 +194,16 @@ void* flecs_defer_rust_set(
     ecs_assert(value != NULL, ECS_INTERNAL_ERROR, NULL);
     ecs_assert(size != 0, ECS_INTERNAL_ERROR, NULL);
 
-    ecs_cmd_t *cmd = flecs_cmd_new_batched(stage, entity);
-    ecs_assert(cmd != NULL, ECS_INTERNAL_ERROR, NULL);
-    cmd->entity = entity;
-    cmd->id = id;
-
     ecs_record_t *r = flecs_entities_get(world, entity);
     flecs_component_ptr_t ptr = flecs_defer_get_existing(
         world, entity, r, id, size);
+    /* A component with a queued remove is treated as new. */
+    flecs_defer_skip_removed(stage, entity, id, &ptr);
+
+    ecs_cmd_t *cmd = flecs_cmd_new_batched(stage, entity, NULL);
+    ecs_assert(cmd != NULL, ECS_INTERNAL_ERROR, NULL);
+    cmd->entity = entity;
+    cmd->id = id;
 
     bool new_component = (ptr.ptr == NULL);
     if (is_new) {
@@ -252,7 +264,9 @@ void* flecs_defer_rust_set(
              * handles on_replace at flush. Trade-off: flush ctors dst then
              * move_dtor drops it (extra ctor+drop). Only hits types with
              * explicit .on_replace() registration. */
-            cmd->kind = EcsCmdSet;
+            bool is_dont_fragment =
+                flecs_component_get_flags(world, id) & EcsIdDontFragment;
+            cmd->kind = is_dont_fragment ? EcsCmdSetDontFragment : EcsCmdSet;
             cmd->is._1.size = size;
             ptr.ptr = cmd->is._1.value =
                 flecs_stack_alloc(&stage->cmd->stack, size, ti->alignment);
@@ -285,13 +299,16 @@ ecs_rust_set_t ecs_rust_set(
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
     ecs_check(ecs_is_alive(world, entity), ECS_INVALID_PARAMETER, NULL);
 
+    bool deferred = ecs_is_stage(world);
     ecs_stage_t *stage = flecs_stage_from_world(&world);
     ecs_rust_set_t result;
 
-    if (flecs_defer_cmd(stage)) {
+    if (flecs_defer_cmd(stage, deferred)) {
         result.ptr = flecs_defer_rust_set(world, stage, entity, id,
             flecs_utosize(size), new_ptr, &result.is_new);
         result.call_modified = false;
+        result.world = NULL;
+        result.stage = NULL;
         return result;
     }
 
@@ -302,6 +319,12 @@ ecs_rust_set_t ecs_rust_set(
 
     result.ptr = dst.ptr;
     result.is_new = (r->table != prev_table);
+    /* The command scope opened by flecs_defer_cmd stays open until the caller
+     * has written the value: it must call flecs_commands_end(world, stage)
+     * before ecs_modified_id, as the C++ API does. Flushing before the write
+     * could move the entity and leave ptr dangling. */
+    result.world = world;
+    result.stage = stage;
 
     if (id < FLECS_HI_COMPONENT_ID) {
         if (!world->non_trivial_set[id]) {
@@ -319,8 +342,6 @@ ecs_rust_set_t ecs_rust_set(
     }
 
 done:
-    flecs_defer_end(world, stage);
-
     return result;
 error:
     return (ecs_rust_set_t){0};

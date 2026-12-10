@@ -90,9 +90,6 @@ pub(crate) fn create_entity_desc(
         root_sep: SEPARATOR.as_ptr(),
         symbol,
         use_low_id: true,
-        add: core::ptr::null(),
-        add_expr: core::ptr::null(),
-        set: core::ptr::null(),
     };
     entity_desc
 }

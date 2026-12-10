@@ -384,6 +384,12 @@ pub(crate) fn set_helper<T: ComponentId>(
 
         core::ptr::write(comp, value);
 
+        // Close the command scope only after the value is written: flushing
+        // queued commands earlier could move the entity and invalidate `comp`.
+        if !res.stage.is_null() {
+            sys::flecs_commands_end(res.world, res.stage);
+        }
+
         if res.call_modified {
             sys::ecs_modified_id(world, entity, id);
         }
@@ -426,7 +432,7 @@ pub(crate) fn assign_helper<T: ComponentId>(
     }
 
     if !res.stage.is_null() {
-        unsafe { sys::flecs_defer_end(res.world, res.stage) };
+        unsafe { sys::flecs_commands_end(res.world, res.stage) };
     }
 
     if res.call_modified {

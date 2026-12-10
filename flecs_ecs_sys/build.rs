@@ -1,6 +1,20 @@
 #![allow(clippy::all)]
 #![allow(warnings)]
 
+/// Features that Flecs 4.2 moved out of the core into addons. Under
+/// `FLECS_CUSTOM_BUILD` they are off unless defined, but the Rust API relies
+/// on all of them (prefabs/IsA, cached queries, query plans, entity ranges,
+/// frame functions, constraint traits such as Exclusive, multi-world ids).
+const FLECS_CORE_ADDONS: &[&str] = &[
+    "FLECS_PREFAB",
+    "FLECS_CACHED_QUERIES",
+    "FLECS_QUERY_PLANS",
+    "FLECS_ENTITY_RANGES",
+    "FLECS_FRAME",
+    "FLECS_CONSTRAINT_TRAITS",
+    "FLECS_MULTI_WORLD",
+];
+
 #[cfg(feature = "regenerate_binding")]
 fn generate_bindings(c_debug: bool, out_file: &str) {
     use std::{env, path::PathBuf};
@@ -82,6 +96,10 @@ fn generate_bindings(c_debug: bool, out_file: &str) {
         .raw_line("use libc::FILE;")
         .clang_arg("-DFLECS_CUSTOM_BUILD")
         .clang_arg("-DFLECS_CPP");
+
+    for addon in FLECS_CORE_ADDONS {
+        bindings = bindings.clang_arg(format!("-D{addon}"));
+    }
 
     #[cfg(feature = "flecs_default_to_uncached_queries")]
     {
@@ -263,6 +281,10 @@ fn main() {
             .extra_warnings(true)
             .define("FLECS_CUSTOM_BUILD", None)
             .define("FLECS_CPP", None);
+
+        for addon in FLECS_CORE_ADDONS {
+            build.define(addon, None);
+        }
 
         #[cfg(feature = "flecs_perf_trace")]
         build.define("FLECS_PERF_TRACE", None);
