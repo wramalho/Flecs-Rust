@@ -1,14 +1,17 @@
 use super::{FlecsArray, FlecsIdMap, World};
 use crate::sys;
 
-use core::cell::Cell;
+use core::any::Any;
+use core::cell::{Cell, RefCell};
 
 #[cfg(feature = "std")]
 extern crate std;
 
 extern crate alloc;
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
+use alloc::vec::Vec;
 use std::sync::Mutex;
 
 pub(crate) struct WorldCtx {
@@ -25,6 +28,10 @@ pub(crate) struct WorldCtx {
     // a handle dropping on another thread takes the lock so its refcount
     // release can never interleave with `ecs_fini` freeing query memory.
     world_dead: Arc<Mutex<bool>>,
+    /// Erased closures registered with [`World::script_function`], kept alive
+    /// for as long as the world is (Flecs never frees `ecs_function_desc_t::ctx`,
+    /// which points into these boxes).
+    pub(crate) script_functions: RefCell<Vec<Box<dyn Any>>>,
 }
 
 impl WorldCtx {
@@ -37,6 +44,7 @@ impl WorldCtx {
             is_panicking: core::sync::atomic::AtomicBool::new(false),
             owning_thread: std::thread::current().id(),
             world_dead: Arc::new(Mutex::new(false)),
+            script_functions: RefCell::new(Vec::new()),
         }
     }
 
