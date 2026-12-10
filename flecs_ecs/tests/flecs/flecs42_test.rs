@@ -20,7 +20,7 @@ struct StructuralB;
 /// `LOCKED_STORAGE`. Routing the change through the hook's stage would queue
 /// it instead.
 #[test]
-#[should_panic]
+#[should_panic(expected = "flecs abort")]
 fn hook_on_add_structural_change_via_world_panics() {
     let world = World::new();
     let _guard = FlecsPanicAbortGuard::install();
@@ -58,20 +58,49 @@ fn observer_on_add_structural_change_via_stage_applies() {
     assert!(e.has(StructuralB::id()));
 }
 
-/// Mutable access to the same component of the same entity yields the same
-/// address, as `ensure` / `get_mut` does in the C API.
+/// Inside one deferred scope, two `ecs_ensure_id` calls for the same entity and
+/// component return the same command-buffer pointer (Flecs 4.2 reuses the
+/// pending command; 4.1 allocated a new slot per call).
 #[test]
 fn ensure_twice_returns_same_pointer() {
     let world = World::new();
+    world.component::<Position>();
 
-    let e = world.entity().set(Position { x: 10, y: 20 });
+    let e = world.entity();
+    let position_id = *world.component_id::<Position>();
 
-    let first = e.get::<&mut Position>(|pos| pos as *const Position as usize);
-    let second = e.get::<&mut Position>(|pos| pos as *const Position as usize);
+    let (first, second) = world.defer(|stage| {
+        // SAFETY: `stage` is a live stage of `world`, and `position_id` with
+        // `size_of::<Position>()` describes the registered `Position` type, so
+        // `ecs_ensure_id` returns valid pointers to `Position`-sized slots.
+        unsafe {
+            let world_ptr = stage.world_ptr_mut();
+            let first = flecs_ecs::sys::ecs_ensure_id(
+                world_ptr,
+                *e.id(),
+                position_id,
+                core::mem::size_of::<Position>(),
+            );
+            let second = flecs_ecs::sys::ecs_ensure_id(
+                world_ptr,
+                *e.id(),
+                position_id,
+                core::mem::size_of::<Position>(),
+            );
+
+            assert!(!first.is_null());
+            assert_eq!(first, second);
+
+            // Writing through the shared slot is what `ensure` is for; the
+            // deferred ensure copies the value into the entity on merge.
+            *(first as *mut Position) = Position { x: 10, y: 20 };
+
+            (first, second)
+        }
+    });
 
     assert_eq!(first, second);
-
-    // The pointer still addresses the stored value.
+    assert!(e.has(Position::id()));
     let value = e.get::<&Position>(|pos| (pos.x, pos.y));
     assert_eq!(value, (10, 20));
 }
@@ -81,7 +110,7 @@ struct NonFragmentingSource {
     value: i32,
 }
 
-#[derive(Component)]
+#[derive(Component, Default)]
 struct FragmentingTarget {
     value: i32,
 }
@@ -89,7 +118,7 @@ struct FragmentingTarget {
 /// A `DontFragment` component may only have `(With, X)` when `X` is also
 /// `DontFragment`. Flecs aborts when such a trait is added.
 #[test]
-#[should_panic]
+#[should_panic(expected = "flecs abort")]
 #[cfg(debug_assertions)]
 fn dont_fragment_with_target_must_be_dont_fragment() {
     let world = World::new();
