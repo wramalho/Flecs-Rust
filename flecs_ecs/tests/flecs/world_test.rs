@@ -1837,6 +1837,8 @@ fn exclusive_access_other_mutate() {
 
     let world_ptr = SendPtr(world.ptr_mut());
     let thread = std::thread::spawn(move || {
+        // The abort fires on this thread, so this thread needs its own guard.
+        let _guard = FlecsPanicAbortGuard::install();
         let world_ptr = world_ptr;
         let world_ref = unsafe { WorldRef::from_ptr(world_ptr.0) };
         world_ref.entity();

@@ -50,6 +50,7 @@ impl<'a> Script<'a> {
         code: &str,
         desc: Option<sys::ecs_script_eval_desc_t>,
     ) -> Option<Script<'a>> {
+        let _script_call = super::script_call_guard();
         let name = compact_str::format_compact!("{}\0", name);
         let code = compact_str::format_compact!("{}\0", code);
         let world_ptr = world.world_ptr_mut();
@@ -93,6 +94,7 @@ impl<'a> Script<'a> {
     ///
     /// * C API: `ecs_script_eval`
     pub fn eval(&self, desc: Option<sys::ecs_script_eval_desc_t>) -> bool {
+        let _script_call = super::script_call_guard();
         if let Some(desc) = desc {
             unsafe { sys::ecs_script_eval(self.script, &desc, core::ptr::null_mut()) == 0 }
         } else {
@@ -123,6 +125,7 @@ impl<'a> Script<'a> {
     ///
     /// * C API: `ecs_script_run`
     pub fn run_code(world: impl WorldProvider<'a>, name: &str, code: &str) -> bool {
+        let _script_call = super::script_call_guard();
         let name = compact_str::format_compact!("{}\0", name);
         let code = compact_str::format_compact!("{}\0", code);
         let world_ptr = world.world_ptr_mut();
@@ -148,6 +151,7 @@ impl<'a> Script<'a> {
     ///
     /// True if success, false if failed.
     pub fn run_file(world: impl WorldProvider<'a>, filename: &str) -> bool {
+        let _script_call = super::script_call_guard();
         let filename = compact_str::format_compact!("{}\0", filename);
         let world_ptr = world.world_ptr_mut();
 

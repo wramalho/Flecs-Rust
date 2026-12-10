@@ -67,6 +67,7 @@ impl<'a> ScriptEntityView<'a> {
         instance: Option<impl Into<Entity>>,
         code: &str,
     ) -> bool {
+        let _script_call = super::script_call_guard();
         let code = compact_str::format_compact!("{}\0", code);
         unsafe {
             sys::ecs_script_update(
@@ -96,6 +97,7 @@ impl<'a> ScriptEntityView<'a> {
     ///
     /// * C API: `ecs_script_reload`
     pub fn reload(&mut self, code: Option<&str>) -> bool {
+        let _script_call = super::script_call_guard();
         let code = code.map(|code| compact_str::format_compact!("{}\0", code));
         let code_ptr = match &code {
             Some(code) => code.as_ptr() as *const core::ffi::c_char,
@@ -141,6 +143,7 @@ impl<'a> ScriptEntityView<'a> {
     ///
     /// * C API: `ecs_script_from_scene`
     pub fn from_scene(&mut self) -> Option<bool> {
+        let _script_call = super::script_call_guard();
         // SAFETY: self.world_ptr_mut() returns the valid world the script belongs to
         // and *self.id is the script entity.
         let result = unsafe { sys::ecs_script_from_scene(self.world_ptr_mut(), *self.id) };
