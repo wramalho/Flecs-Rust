@@ -123,7 +123,7 @@ impl<T: ScriptValue> ScriptPromise<T> {
     ///
     /// `future` must be a non-null pointer to a future retained on behalf of
     /// the callback, and must not be wrapped by another [`ScriptPromise`].
-    unsafe fn from_raw(future: *mut sys::ecs_script_future_t) -> Self {
+    pub(super) unsafe fn from_raw(future: *mut sys::ecs_script_future_t) -> Self {
         // SAFETY: the caller guarantees `future` is non-null.
         ScriptPromise {
             future: unsafe { NonNull::new_unchecked(future) },
