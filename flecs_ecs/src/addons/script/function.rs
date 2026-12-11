@@ -29,6 +29,19 @@ mod private {
     impl Sealed for u64 {}
     impl Sealed for f32 {}
     impl Sealed for f64 {}
+
+    /// Seals [`ScriptArgs`](super::ScriptArgs): its `values` hands raw
+    /// pointers to C, so only the crate's checked impls (`()` and tuples of
+    /// [`ScriptValue`](super::ScriptValue)) may exist.
+    pub trait SealedArgs {}
+    impl SealedArgs for () {}
+    impl<A: super::ScriptValue> SealedArgs for (A,) {}
+    impl<A: super::ScriptValue, B: super::ScriptValue> SealedArgs for (A, B) {}
+    impl<A: super::ScriptValue, B: super::ScriptValue, C: super::ScriptValue> SealedArgs for (A, B, C) {}
+    impl<A: super::ScriptValue, B: super::ScriptValue, C: super::ScriptValue, D: super::ScriptValue>
+        SealedArgs for (A, B, C, D)
+    {
+    }
 }
 
 /// A value type that can be passed to, and returned from, a script function
@@ -89,8 +102,9 @@ impl_script_value!(f64, ECS_F64_T);
 /// An argument list for a script function registered with
 /// [`World::script_function`].
 ///
-/// Implemented for tuples of one to four [`ScriptValue`] types.
-pub trait ScriptArgs: Sized {
+/// Implemented for `()` and tuples of one to four [`ScriptValue`] types. The
+/// trait is sealed, so it cannot be implemented outside this crate.
+pub trait ScriptArgs: Sized + private::SealedArgs {
     /// The number of arguments in this list.
     #[doc(hidden)]
     const LEN: usize;
