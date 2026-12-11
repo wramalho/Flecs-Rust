@@ -49,12 +49,14 @@
 //! - [Flecs Script Manual](https://www.flecs.dev/flecs/md_docs_2FlecsScript.html)
 //! - [Flecs Script Tutorial](https://www.flecs.dev/flecs/flecsscripttutorial.html)
 
+mod edits;
 mod function;
 mod method;
 #[cfg(any(feature = "flecs_script_math", feature = "flecs_script_platform"))]
 mod modules;
 mod script_builder;
 mod script_entity_view;
+mod template;
 mod unmanaged_script;
 mod variables;
 mod world;
@@ -68,6 +70,7 @@ mod input;
 #[cfg(feature = "flecs_script_shell")]
 mod shell;
 
+pub use edits::*;
 pub use function::*;
 #[cfg(any(feature = "flecs_script_math", feature = "flecs_script_platform"))]
 pub use modules::*;
