@@ -359,3 +359,32 @@ fn async_progress_tasks_in_system_panics() {
         stage.progress_script_tasks();
     });
 }
+
+#[test]
+fn async_promise_rejected_with_error_entity() {
+    let world = world();
+    let lost = world.entity_named("ConnectionLost");
+    world.entity_named("OtherError");
+    let id = lost.id();
+    world.script_async_function("fetch", move |_: (f64,), p: ScriptPromise<f64>| {
+        assert!(p.reject_with(id, "offline"));
+    });
+    let done = done_into_cell(&world);
+    let script = parse(
+        &world,
+        "try {\n await fetch(1)\n} catch(OtherError) {\n await done(1)\n} catch(ConnectionLost) {\n await done(2)\n}",
+    );
+    let mut task = script.task(None).unwrap();
+    assert_eq!(task.resume(), ScriptTaskStatus::Done);
+    assert_eq!(done.get(), 2.0);
+
+    // An uncaught error reports the entity, also when it no longer exists.
+    let script = parse(&world, AWAIT_INTO_POSITION);
+    assert_error(
+        &script.task(None).unwrap().resume(),
+        "ConnectionLost: offline",
+    );
+    let mut task = script.task(None).unwrap();
+    lost.destruct();
+    assert_error(&task.resume(), "offline");
+}

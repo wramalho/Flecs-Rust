@@ -90,6 +90,22 @@ impl<T: ScriptValue> ScriptPromise<T> {
         ok
     }
 
+    /// Like [`ScriptPromise::reject`], but with an error entity that scripts can
+    /// catch: `try { await f() } catch(MyError) { … }`.
+    pub fn reject_with(self, error: impl Into<Entity>, message: &str) -> bool {
+        let message = compact_str::format_compact!("{}\0", message);
+        // SAFETY: `future` is the retained future this promise owns, `message` is
+        // null-terminated, and Flecs only stores the id. The reference is released
+        // once, by dropping the promise, which leaves a completed future as it is.
+        unsafe {
+            sys::ecs_script_future_reject_id(
+                self.future.as_ptr(),
+                *error.into(),
+                message.as_ptr().cast(),
+            ) == 0
+        }
+    }
+
     /// Returns whether the future has been cancelled (for example because the
     /// awaiting task was cancelled).
     pub fn is_cancelled(&self) -> bool {
@@ -478,10 +494,7 @@ impl World {
     ///
     /// The number of tasks that were resumed.
     pub fn progress_script_tasks(&self) -> i32 {
-        assert!(
-            !self.is_stage() && !self.is_readonly(),
-            "progress_script_tasks can't be called on a stage or in a system"
-        );
+        super::assert_main_world(self, "progress_script_tasks");
         let _script_call = super::script_call_guard();
         // SAFETY: `self.raw_world` is a valid world pointer.
         unsafe { sys::ecs_script_tasks_progress(self.raw_world.as_ptr()) }

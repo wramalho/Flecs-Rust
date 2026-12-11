@@ -14,6 +14,7 @@ step "clippy -D warnings";                cargo clippy --all-targets --workspace
 step "flecs.{c,h} == release + patches";  scripts/update-flecs.sh --check
 # compile_fail snapshots need the rust-src component, which nix's rustc lacks; CI runs them.
 step "cargo test";                        cargo test --workspace --quiet -- --skip compile_fail
+step "script tests with opt-in addons";  cargo test -p flecs_ecs --features flecs_script_math,flecs_script_platform --test flecs --quiet script_
 if [ "${1:-}" != "--quick" ]; then
   step "cargo test --release";            cargo test --workspace --release --quiet -- --skip compile_fail
 fi

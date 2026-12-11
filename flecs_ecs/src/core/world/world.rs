@@ -53,6 +53,8 @@ impl Default for World {
         ecs_os_api::ensure_initialized();
 
         let raw_world = NonNull::new(unsafe { sys::ecs_init() }).unwrap();
+        #[cfg(feature = "flecs_script")]
+        crate::addons::script::import_default_modules(raw_world.as_ptr());
         let ctx = Box::leak(Box::new(WorldCtx::new()));
         let components = unsafe { NonNull::new_unchecked(&mut ctx.components) };
         let components_array = unsafe { NonNull::new_unchecked(&mut ctx.components_array) };
@@ -78,7 +80,8 @@ impl Default for World {
             .observer::<flecs::OnAdd, ()>()
             .with((flecs::With, flecs::Wildcard))
             .run(|mut it| {
-                let world = it.world().ptr_mut();
+                let world_ref = it.world();
+                let world = world_ref.ptr_mut();
                 while it.next() {
                     for _ in it.iter() {
                         let pair_id = it.pair(0);
@@ -88,7 +91,10 @@ impl Default for World {
 
                          if is_not_tag {
                              assert!(
-                                 has_default_hook(world, raw_second_id),
+                                 // Types that scripts and C modules register without a
+                                 // constructor are valid when zeroed.
+                                 has_default_hook(world, raw_second_id)
+                                     || !world_ref.world_ctx().is_rust_component(raw_second_id),
                                  "flecs::with requires a default-constructible target or be a ZST. Implement Default for {second_id}."
                              );
                          }
