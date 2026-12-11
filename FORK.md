@@ -35,11 +35,30 @@ Flecs $(cat flecs_ecs_sys/patches/FLECS_VERSION)  (distr/flecs.{c,h})
     thread never reads the world (upstream documents both as threadsafe, but reads
     the world, also after it was freed);
   - a suspended script task keeps the type info of its variables alive, and fails
-    instead of resuming when such a type or an entity it is in was deleted.
+    instead of resuming when such a type or an entity it is in was deleted;
+  - `world->set_value`: a `set()` that adds a component without constructing it
+    moves its value into the new storage (table column, sparse or `DontFragment`)
+    before `on_add` hooks and `OnAdd` observers run, so they never read
+    uninitialized memory. The deferred flush does the same for `EcsCmdEmplace`;
+  - the batched deferred flush moves a queued value into a default constructed
+    component with `move_dtor` when the type has no `move` hook (Rust types),
+    instead of a byte copy that leaked the default value.
 
 `flecs_rust.{c,h}` (binding shims, not part of Flecs) are edited directly:
 `ecs_record_find`, `flecs_components_get_any`, `iter_world`,
 `ecs_rust_script_async_task_count`.
+
+### What `OnAdd` sees when `set()` adds a component
+
+| Type | `on_add` hook and `OnAdd` observers see | Compared to Flecs 4.2 |
+| :--- | :--- | :--- |
+| implements `Default` | the default value; `set()` then assigns the value | as `set()` in C++ |
+| no `Default` | the value passed to `set()` | Flecs leaves it undefined, so any valid value fits |
+
+`set()` default constructs only when an `on_add` hook or an `OnAdd` observer can
+see the component; otherwise it moves the value in without constructing. An
+`on_add` hook that changes a value without `Default` keeps its change. Use
+`OnSet` to react to the value that was set.
 
 ## Rust API: the stage model
 

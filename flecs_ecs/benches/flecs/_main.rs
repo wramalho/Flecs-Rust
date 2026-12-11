@@ -117,7 +117,8 @@ criterion_group!(
     config = ecs_default_criterion();
     targets =
     set,
-    set_remove
+    set_remove,
+    set_new
 );
 
 criterion_group!(

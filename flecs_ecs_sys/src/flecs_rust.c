@@ -91,6 +91,55 @@ error:
     return NULL;
 }
 
+/* Whether set() default constructs a component that it adds, before it assigns
+ * the value, as set() does in the C++ API. That needs a constructor that makes a
+ * value (for Rust types: the type implements Default; flecs_default_ctor only
+ * zero-fills), and is only worth it when something sees the component while it
+ * is added: an on_add hook or an OnAdd observer. Otherwise the value is moved
+ * into the component before any hook or observer runs (world->set_value). */
+/* Whether an OnAdd observer may see component while it is added. Like
+ * flecs_id_flags_get, without the flags that it adds for other reasons
+ * (inheritance), which would make every set() of such a component construct. */
+static
+bool flecs_rust_on_add_observed(
+    ecs_world_t *world,
+    ecs_id_t component)
+{
+    ecs_flags32_t f = flecs_component_get_flags(world, component);
+    f |= flecs_component_get_flags(world, EcsAny);
+
+    if (ECS_IS_PAIR(component)) {
+        ecs_entity_t first = ECS_PAIR_FIRST(component);
+        ecs_entity_t second = ECS_PAIR_SECOND(component);
+        f |= flecs_component_get_flags(world, ecs_pair(first, EcsWildcard));
+        f |= flecs_component_get_flags(world, ecs_pair(EcsWildcard, second));
+        f |= flecs_component_get_flags(world,
+            ecs_pair(EcsWildcard, EcsWildcard));
+    } else {
+        f |= flecs_component_get_flags(world, EcsWildcard);
+    }
+
+    return (f & EcsIdHasOnAdd) != 0;
+}
+
+static
+bool flecs_rust_set_constructs(
+    ecs_world_t *world,
+    ecs_id_t component,
+    const ecs_type_info_t *ti)
+{
+    ecs_xtor_t ctor = ti->hooks.ctor;
+    if (!ctor || ctor == flecs_default_ctor) {
+        return false;
+    }
+
+    if (ti->hooks.on_add) {
+        return true;
+    }
+
+    return flecs_rust_on_add_observed(world, component);
+}
+
 /* Like flecs_ensure but adds new components WITHOUT constructor.
  * Mirrors flecs_ensure's fast paths (component_map for low IDs, sparse
  * handling) with the single difference: flecs_add_id_w_record(emplace_id=component).
@@ -99,9 +148,13 @@ error:
  * on_replace (that assert protects the emplace public API where no new_ptr
  * is available, but we DO have new_ptr so it doesn't apply).
  *
- * is_new is set to whether the component was added, in which case dst.ptr points to
- * uninitialized memory. The caller can't derive this from the table of the entity:
- * adding a DontFragment component doesn't change it. */
+ * A new component never exposes uninitialized memory: it is either default
+ * constructed (flecs_rust_set_constructs), or new_ptr is moved into it before its
+ * on_add hooks and OnAdd observers run. *value_moved tells which: when it is set,
+ * dst.ptr owns the value and the caller must not drop or write it; otherwise
+ * dst.ptr holds a valid value that the caller replaces. The caller can't derive
+ * this from the table of the entity: adding a DontFragment component doesn't
+ * change it. */
 static
 flecs_component_ptr_t flecs_rust_ensure(
     ecs_world_t *world,
@@ -109,10 +162,11 @@ flecs_component_ptr_t flecs_rust_ensure(
     ecs_id_t component,
     ecs_record_t *r,
     ecs_size_t size,
-    bool *is_new)
+    const void *new_ptr,
+    bool *value_moved)
 {
     flecs_component_ptr_t dst = {0};
-    *is_new = false;
+    *value_moved = false;
 
     ecs_assert(r != NULL, ECS_INTERNAL_ERROR, NULL);
 
@@ -174,34 +228,69 @@ flecs_component_ptr_t flecs_rust_ensure(
         }
     }
 
-    /* Entity doesn't have component — add WITHOUT constructor (emplace).
-     * Exception: EcsParent must be default-constructed, because the
-     * non-fragmenting child move hooks read Parent.value during the add
-     * itself, before the caller has written the new value. */
+    /* Entity doesn't have component: add it WITHOUT constructor (emplace), with
+     * the value moved in before hooks and observers run, or default construct
+     * it (see flecs_rust_set_constructs).
+     * EcsParent is always default-constructed, because the non-fragmenting child
+     * move hooks read Parent.value during the add itself. */
+    if (!cr) {
+        cr = flecs_components_ensure(world, component);
+    }
+    const ecs_type_info_t *ti = cr->type_info;
+    ecs_assert(ti != NULL, ECS_INVALID_PARAMETER,
+        "provided component is not a type");
+
     ecs_id_t emplace_id = component;
-    if (component == ecs_id(EcsParent)) {
+    if (component == ecs_id(EcsParent) ||
+        flecs_rust_set_constructs(world, component, ti))
+    {
         emplace_id = 0;
     }
+
+    /* Nested set()s in hooks of this add save and restore it too. */
+    const void *prev_value = world->set_value.value;
+    ecs_entity_t prev_entity = world->set_value.entity;
+    ecs_id_t prev_component = world->set_value.component;
+    if (emplace_id) {
+        world->set_value.entity = entity;
+        world->set_value.component = component;
+        world->set_value.value = new_ptr;
+    }
+
     flecs_add_id_w_record(world, entity, r, component, emplace_id);
-    *is_new = true;
+
+    bool filled = emplace_id && !world->set_value.value;
+    world->set_value.entity = prev_entity;
+    world->set_value.component = prev_component;
+    world->set_value.value = prev_value;
 
     /* Flush commands so the pointer we're fetching is stable */
     flecs_commands_end(world, world->stages[0]);
     flecs_commands_begin(world, world->stages[0]);
 
-    if (!cr) {
-        cr = flecs_components_get(world, component);
-        ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
+    ecs_assert(r->table != NULL, ECS_INTERNAL_ERROR, NULL);
+    dst = flecs_get_component_ptr(
+        world, r->table, ECS_RECORD_TO_ROW(r->row), cr);
+
+    if (emplace_id) {
+        if (!filled && dst.ptr) {
+            /* No storage path saw the value (nothing read the component). */
+            ecs_os_memcpy(dst.ptr, new_ptr, size);
+            filled = true;
+        }
+        *value_moved = filled;
     }
 
-    ecs_assert(r->table != NULL, ECS_INTERNAL_ERROR, NULL);
-    return flecs_get_component_ptr(
-        world, r->table, ECS_RECORD_TO_ROW(r->row), cr);
+    return dst;
 }
 
-/* Like flecs_defer_cpp_set but skips ctor for new components.
- * New components use EcsCmdEmplace (no ctor on flush). Existing components
- * use EcsCmdAddModified with on_replace handling (same as cpp). */
+/* Like flecs_defer_cpp_set, but a new component is not default constructed
+ * unless flecs_rust_set_constructs says so. The value is copied into the
+ * command, and *value_moved tells the caller that the command owns it. The
+ * value is moved into the component when the command is flushed, before its
+ * on_add hooks and OnAdd observers run (EcsCmdEmplace and world->set_value).
+ * For an existing component the returned pointer is its current, valid value,
+ * which the caller replaces. */
 static
 void* flecs_defer_rust_set(
     ecs_world_t *world,
@@ -210,10 +299,11 @@ void* flecs_defer_rust_set(
     ecs_id_t id,
     ecs_size_t size,
     const void *value,
-    bool *is_new)
+    bool *value_moved)
 {
     ecs_assert(value != NULL, ECS_INTERNAL_ERROR, NULL);
     ecs_assert(size != 0, ECS_INTERNAL_ERROR, NULL);
+    *value_moved = false;
 
     ecs_record_t *r = flecs_entities_get(world, entity);
     flecs_component_ptr_t ptr = flecs_defer_get_existing(
@@ -226,78 +316,70 @@ void* flecs_defer_rust_set(
     cmd->entity = entity;
     cmd->id = id;
 
-    bool new_component = (ptr.ptr == NULL);
-    if (is_new) {
-        *is_new = new_component;
-    }
-
     const ecs_type_info_t *ti = ptr.ti;
     ecs_check(ti != NULL, ECS_INVALID_PARAMETER,
         "provided component is not a type");
     ecs_assert(size == ti->size, ECS_INVALID_PARAMETER,
         "mismatching size specified for component in ensure/emplace/set");
 
-    /* Handle trivial set command (no hooks, OnSet observers) */
-    if (id < FLECS_HI_COMPONENT_ID) {
-        if (!world->non_trivial_set[id]) {
-            if (new_component) {
-                ptr.ptr = flecs_stack_alloc(
-                    &stage->cmd->stack, size, ti->alignment);
+    /* Trivial: no hooks and no OnSet observers, so no OnSet to emit. */
+    bool trivial = id < FLECS_HI_COMPONENT_ID && !world->non_trivial_set[id];
 
-                /* No OnSet observers, so ensure is enough */
-                cmd->kind = EcsCmdEnsure;
-                cmd->is._1.size = size;
-                cmd->is._1.value = ptr.ptr;
-            } else {
-                /* No OnSet observers, so only thing we need to do is make sure
-                 * that a preceding remove command doesn't cause the entity to
-                 * end up without the component. */
-                cmd->kind = EcsCmdAdd;
+    if (ptr.ptr) {
+        /* Existing component: the caller assigns the value in place. */
+        if (trivial) {
+            /* Only make sure that a preceding remove command doesn't cause
+             * the entity to end up without the component. */
+            cmd->kind = EcsCmdAdd;
+        } else {
+            cmd->kind = EcsCmdAddModified;
+            if (ti->hooks.on_replace) {
+                flecs_invoke_replace_hook(
+                    world, r->table, entity, id, ptr.ptr, value, ti, r->table);
             }
-
-            ecs_os_memcpy(ptr.ptr, value, size);
-            return ptr.ptr;
         }
+
+        return ptr.ptr;
     }
 
-    if (new_component) {
-        if (!ti->hooks.on_replace) {
-            /* No on_replace: use EcsCmdEmplace (no ctor on flush). Rust writes
-             * value directly into the cmd buffer. Then queue EcsCmdModified so
-             * OnSet observers fire (EcsCmdEmplace alone skips OnSet). */
-            cmd->kind = EcsCmdEmplace;
-            cmd->is._1.size = size;
-            ptr.ptr = cmd->is._1.value =
-                flecs_stack_alloc(&stage->cmd->stack, size, ti->alignment);
+    ptr.ptr = flecs_stack_alloc(&stage->cmd->stack, size, ti->alignment);
+    ecs_os_memcpy(ptr.ptr, value, size);
+    cmd->is._1.size = size;
+    cmd->is._1.value = ptr.ptr;
+    *value_moved = true;
 
-            /* Queue Modified so OnSet fires at flush. Uses flecs_cmd_new
-             * (not batched) so it's processed after the emplace in the main
-             * flush loop. */
+    bool sees_add = ti->hooks.on_add || flecs_rust_on_add_observed(world, id);
+
+    if (id == ecs_id(EcsParent) || flecs_rust_set_constructs(world, id, ti)) {
+        /* EcsParent: see flecs_rust_ensure.
+         * Default constructed when added, then the flush moves the value in
+         * (move_dtor drops the default) and emits OnSet for EcsCmdSet. */
+        if (trivial) {
+            cmd->kind = EcsCmdEnsure;
+        } else {
+            bool is_dont_fragment =
+                flecs_component_get_flags(world, id) & EcsIdDontFragment;
+            cmd->kind = is_dont_fragment ? EcsCmdSetDontFragment : EcsCmdSet;
+        }
+    } else if (trivial && !sees_add) {
+        /* Nothing reads the component while it is added, nor emits OnSet:
+         * batched, and the flush copies the value into the new component. */
+        cmd->kind = EcsCmdEnsure;
+    } else {
+        /* Added without constructor, with the value moved in before on_add
+         * hooks and OnAdd observers run. */
+        cmd->kind = EcsCmdEmplace;
+
+        if (!trivial) {
+            /* EcsCmdEmplace doesn't emit OnSet. Uses flecs_cmd_new (not
+             * batched) so it's processed after the emplace in the main flush
+             * loop. */
             ecs_cmd_t *mod_cmd = flecs_cmd_new(stage);
             if (mod_cmd) {
                 mod_cmd->kind = EcsCmdModified;
                 mod_cmd->id = id;
                 mod_cmd->entity = entity;
             }
-        } else {
-            /* Has on_replace: can't use EcsCmdEmplace (ecs_emplace_id
-             * debug-asserts no on_replace). Fall back to EcsCmdSet which
-             * handles on_replace at flush. Trade-off: flush ctors dst then
-             * move_dtor drops it (extra ctor+drop). Only hits types with
-             * explicit .on_replace() registration. */
-            bool is_dont_fragment =
-                flecs_component_get_flags(world, id) & EcsIdDontFragment;
-            cmd->kind = is_dont_fragment ? EcsCmdSetDontFragment : EcsCmdSet;
-            cmd->is._1.size = size;
-            ptr.ptr = cmd->is._1.value =
-                flecs_stack_alloc(&stage->cmd->stack, size, ti->alignment);
-        }
-    } else {
-        cmd->kind = EcsCmdAddModified;
-
-        if (ti->hooks.on_replace) {
-            flecs_invoke_replace_hook(
-                world, r->table, entity, id, ptr.ptr, value, ti, r->table);
         }
     }
 
@@ -306,10 +388,12 @@ error:
     return NULL;
 }
 
-/* Rust-optimized set: like ecs_cpp_set but skips ctor for new components.
- * In C++, ctor + assignment operator is the pattern. In Rust, there's no
- * assignment operator, so the ctor output would just be dropped, wasted work.
- * Both deferred and non-deferred paths skip construction for new components. */
+/* Rust-optimized set: like ecs_cpp_set, but a new component is only default
+ * constructed when something sees it while it is added (an on_add hook or an
+ * OnAdd observer) and its type implements Default. Otherwise the value is moved
+ * into the new component before any hook or observer runs, so none of them sees
+ * uninitialized memory, and result.value_moved is set: the caller must then
+ * forget its value instead of writing it. */
 ecs_rust_set_t ecs_rust_set(
     ecs_world_t *world,
     ecs_entity_t entity,
@@ -326,7 +410,7 @@ ecs_rust_set_t ecs_rust_set(
 
     if (flecs_defer_cmd(stage, deferred)) {
         result.ptr = flecs_defer_rust_set(world, stage, entity, id,
-            flecs_utosize(size), new_ptr, &result.is_new);
+            flecs_utosize(size), new_ptr, &result.value_moved);
         result.call_modified = false;
         result.world = NULL;
         result.stage = NULL;
@@ -336,7 +420,7 @@ ecs_rust_set_t ecs_rust_set(
     ecs_record_t *r = flecs_entities_get(world, entity);
     ecs_table_t *prev_table = r->table;
     flecs_component_ptr_t dst = flecs_rust_ensure(world, entity, id, r,
-        flecs_uto(int32_t, size), &result.is_new);
+        flecs_uto(int32_t, size), new_ptr, &result.value_moved);
 
     result.ptr = dst.ptr;
     /* The command scope opened by flecs_defer_cmd stays open until the caller
@@ -356,6 +440,8 @@ ecs_rust_set_t ecs_rust_set(
     /* Not deferring, so need to call modified after setting the component */
     result.call_modified = true;
 
+    /* For a new component the old value is unspecified: with a moved value it
+     * is the new value. The Rust hook skips components that didn't exist. */
     if (dst.ti->hooks.on_replace) {
         flecs_invoke_replace_hook(
             world, r->table, entity, id, dst.ptr, new_ptr, dst.ti, prev_table);
