@@ -1311,6 +1311,16 @@ void* flecs_component_sparse_emplace(
     ecs_table_t *table,
     int32_t row);
 
+/* [flecs-rust] Moves world->set_value into ptr if it is the value for this
+ * entity and component, so that a component added without constructor is never
+ * observed uninitialized. Returns whether it did. */
+bool flecs_set_value_fill(
+    ecs_world_t *world,
+    ecs_entity_t entity,
+    ecs_id_t component,
+    void *ptr,
+    ecs_size_t size);
+
 void flecs_component_sparse_remove(
     ecs_world_t *world,
     ecs_component_record_t *cr,
@@ -4176,6 +4186,14 @@ struct ecs_world_t {
     /* Array for checking if components can be set trivially */
     ecs_flags8_t non_trivial_set[FLECS_HI_COMPONENT_ID];
 
+    /* [flecs-rust] Value that a set() moves into a component it adds, before any
+     * on_add hook or OnAdd observer runs (see flecs_set_value_fill). */
+    struct {
+        ecs_entity_t entity;
+        ecs_id_t component;
+        const void *value;
+    } set_value;
+
     /* --  Data storage -- */
     ecs_store_t store;
 
@@ -6964,9 +6982,19 @@ static void flecs_cmd_batch_for_entity(
 
                     bool move_hook = ti->hooks.move != NULL;
                     ECS_TABLE_LOCK(world, r->table);
-                    flecs_type_info_move(dst.ptr, ptr, 1, ti);
-                    if (move_hook) {
-                        flecs_type_info_dtor(ptr, 1, ti);
+                    if (!move_hook && ti->hooks.move_dtor && ti->hooks.ctor &&
+                        ti->hooks.ctor != flecs_default_ctor)
+                    {
+                        /* [flecs-rust] Rust types have a move_dtor but no move:
+                         * a byte copy would leak the value the constructor
+                         * made. The default ctor only zero-fills, so there
+                         * is nothing to drop after it. */
+                        flecs_type_info_move_dtor(dst.ptr, ptr, 1, ti);
+                    } else {
+                        flecs_type_info_move(dst.ptr, ptr, 1, ti);
+                        if (move_hook) {
+                            flecs_type_info_dtor(ptr, 1, ti);
+                        }
                     }
                     ECS_TABLE_UNLOCK(world, r->table);
 
@@ -7178,9 +7206,40 @@ resume:
             break;
         case EcsCmdEmplace:
             {
+                /* [flecs-rust] Move the queued value into the component while
+                 * it is added, before its OnAdd hooks and observers run. */
                 bool is_new;
+                ecs_record_t *r = flecs_entities_get(world, e);
+                ecs_table_t *prev_table = r ? r->table : NULL;
+                const void *prev_value = world->set_value.value;
+                ecs_entity_t prev_entity = world->set_value.entity;
+                ecs_id_t prev_component = world->set_value.component;
+                world->set_value.entity = e;
+                world->set_value.component = cmd->id;
+                world->set_value.value = cmd->is._1.value;
                 ecs_emplace_id(world, e, id,
                     flecs_itosize(cmd->is._1.size), &is_new);
+                bool filled = !world->set_value.value;
+                world->set_value.entity = prev_entity;
+                world->set_value.component = prev_component;
+                world->set_value.value = prev_value;
+                world->info.cmd.ensure_count ++;
+                if (filled) {
+                    r = flecs_entities_get(world, e);
+                    if (r && r->table) {
+                        flecs_table_mark_dirty(world, r->table, cmd->id);
+                        const ecs_type_info_t *ti = ecs_get_type_info(
+                            world, cmd->id);
+                        if (ti && ti->hooks.on_replace) {
+                            /* As set(): the old value of a new component is
+                             * unspecified, here it is the new value. */
+                            void *ptr = ecs_get_mut_id(world, e, cmd->id);
+                            flecs_invoke_replace_hook(world, r->table, e,
+                                cmd->id, ptr, ptr, ti, prev_table);
+                        }
+                    }
+                    break;
+                }
                 if (!is_new) {
                     kind = EcsCmdEnsure;
                 }
@@ -7188,7 +7247,6 @@ resume:
             flecs_set_id_move(world, e,
                 cmd->id, flecs_itosize(cmd->is._1.size),
                 cmd->is._1.value, kind);
-            world->info.cmd.ensure_count ++;
             break;
         case EcsCmdEnsure:
         case EcsCmdEnsureDontFragment:
@@ -10323,7 +10381,10 @@ void* ecs_emplace_id(
     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
     flecs_assert_entity_valid(world, entity, "emplace");
     flecs_assert_component_valid(world, entity, component, "emplace");
-    ecs_dbg_assert(!flecs_component_has_on_replace(world, component, "emplace"),
+    /* [flecs-rust] Unless the value is known: set() emplaces the value it has. */
+    ecs_dbg_assert(
+        ((const ecs_world_t*)ecs_get_world(world))->set_value.value ||
+        !flecs_component_has_on_replace(world, component, "emplace"),
         ECS_INVALID_PARAMETER,
         "cannot call emplace() for component '%s' which has an on_replace hook "
         "(use set()/entity::replace())",
@@ -41529,6 +41590,25 @@ void* flecs_component_sparse_insert(
     return ptr;
 }
 
+bool flecs_set_value_fill(
+    ecs_world_t *world,
+    ecs_entity_t entity,
+    ecs_id_t component,
+    void *ptr,
+    ecs_size_t size)
+{
+    const void *value = world->set_value.value;
+    if (!value || world->set_value.entity != entity ||
+        world->set_value.component != component)
+    {
+        return false;
+    }
+
+    ecs_os_memcpy(ptr, value, size);
+    world->set_value.value = NULL;
+    return true;
+}
+
 void* flecs_component_sparse_emplace(
     ecs_world_t *world,
     ecs_component_record_t *cr,
@@ -41548,6 +41628,8 @@ void* flecs_component_sparse_emplace(
     if (!ti) {
         return ptr;
     }
+
+    flecs_set_value_fill(world, entity, cr->id, ptr, ti->size); /* [flecs-rust] */
 
     ecs_iter_action_t on_add = ti->hooks.on_add;
     if (!on_add) {
@@ -43371,6 +43453,25 @@ static void flecs_table_fast_move(
     }
 }
 
+/* [flecs-rust] Before the add hooks of an emplaced column run. */
+static void flecs_table_fill_set_value(
+    ecs_world_t *world,
+    ecs_table_t *table,
+    int32_t column_index,
+    ecs_entity_t entity,
+    int32_t row,
+    ecs_id_t id,
+    ecs_id_t emplace_id)
+{
+    if (id != emplace_id || !world->set_value.value) {
+        return;
+    }
+
+    ecs_column_t *column = &table->data.columns[column_index];
+    flecs_set_value_fill(world, entity, id,
+        ECS_ELEM(column->data, column->ti->size, row), column->ti->size);
+}
+
 /* Move entity from src to dst table */
 void flecs_table_move(
     ecs_world_t *world,
@@ -43395,6 +43496,17 @@ void flecs_table_move(
 
     if (!((dst_table->flags | src_table->flags) & (EcsTableIsComplex|EcsTableHasIsA))) {
         flecs_table_fast_move(dst_table, dst_index, src_table, src_index);
+        /* [flecs-rust] The emplaced column has no hooks here, but OnAdd
+         * observers that run after the move read it. */
+        if (emplace_id && world->set_value.value) {
+            int32_t column = ecs_table_get_column_index(
+                world, dst_table, emplace_id);
+            if (column != -1) {
+                ecs_column_t *c = &dst_table->data.columns[column];
+                flecs_set_value_fill(world, dst_entity, emplace_id,
+                    ECS_ELEM(c->data, c->ti->size, dst_index), c->ti->size);
+            }
+        }
         flecs_table_check_sanity(dst_table);
         flecs_table_check_sanity(src_table);
         return;
@@ -43445,6 +43557,8 @@ void flecs_table_move(
             }
         } else {
             if (dst_id < src_id) {
+                flecs_table_fill_set_value(world, dst_table, i_new, /* [flecs-rust] */
+                    dst_entity, dst_index, dst_id, emplace_id);
                 flecs_table_invoke_add_hooks(world, dst_table,
                     i_new, &dst_entity, dst_index, 1, dst_id != emplace_id);
             } else {
@@ -43459,6 +43573,8 @@ void flecs_table_move(
     }
 
     for (; (i_new < dst_column_count); i_new ++) {
+        flecs_table_fill_set_value(world, dst_table, i_new, /* [flecs-rust] */
+            dst_entity, dst_index, flecs_column_id(dst_table, i_new), emplace_id);
         flecs_table_invoke_add_hooks(world, dst_table, i_new,
             &dst_entity, dst_index, 1,
             flecs_column_id(dst_table, i_new) != emplace_id);

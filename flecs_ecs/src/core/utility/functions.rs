@@ -360,12 +360,15 @@ pub(crate) fn set_helper<T: ComponentId>(
 
     unsafe { WorldRef::from_ptr(world) }.check_thread_affinity_exclusive::<T>();
 
+    // Owned by the component once ecs_rust_set reports `value_moved`.
+    let value = core::mem::ManuallyDrop::new(value);
+
     unsafe {
         let res = sys::ecs_rust_set(
             world,
             entity,
             id,
-            &value as *const _ as *const _,
+            &*value as *const T as *const _,
             const { core::mem::size_of::<T>() },
         );
         assert!(
@@ -374,15 +377,17 @@ pub(crate) fn set_helper<T: ComponentId>(
         );
         let comp = res.ptr as *mut T;
 
-        if T::NEEDS_DROP && !res.is_new {
-            // Existing component: valid T in table (or deferred buffer) → must drop
-            // before overwrite. New component (is_new=true): memory is either
-            // uninitialized (non-deferred, ctor skipped) or a fresh cmd buffer
-            // (deferred) → never drop on Rust side; flush handles the rest.
-            core::ptr::drop_in_place(comp);
+        if !res.value_moved {
+            // `comp` holds a valid T: the existing value, or a new component
+            // that was default constructed because an on_add hook or an OnAdd
+            // observer saw it. Replace it.
+            if T::NEEDS_DROP {
+                core::ptr::drop_in_place(comp);
+            }
+            core::ptr::write(comp, core::mem::ManuallyDrop::into_inner(value));
         }
-
-        core::ptr::write(comp, value);
+        // Otherwise the bytes of `value` were moved into the new component (or
+        // into the queued command) before any hook or observer saw it.
 
         // Close the command scope only after the value is written: flushing
         // queued commands earlier could move the entity and invalidate `comp`.
