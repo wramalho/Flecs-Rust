@@ -17,7 +17,39 @@
  //// Convenience macros for ctor, dtor, move, and copy
 --- a/flecs_ecs_sys/src/flecs.c
 +++ b/flecs_ecs_sys/src/flecs.c
-@@ -5864,6 +5864,14 @@
+@@ -1311,6 +1311,16 @@
+     ecs_table_t *table,
+     int32_t row);
+ 
++/* [flecs-rust] Moves world->set_value into ptr if it is the value for this
++ * entity and component, so that a component added without constructor is never
++ * observed uninitialized. Returns whether it did. */
++bool flecs_set_value_fill(
++    ecs_world_t *world,
++    ecs_entity_t entity,
++    ecs_id_t component,
++    void *ptr,
++    ecs_size_t size);
++
+ void flecs_component_sparse_remove(
+     ecs_world_t *world,
+     ecs_component_record_t *cr,
+@@ -4176,6 +4186,14 @@
+     /* Array for checking if components can be set trivially */
+     ecs_flags8_t non_trivial_set[FLECS_HI_COMPONENT_ID];
+ 
++    /* [flecs-rust] Value that a set() moves into a component it adds, before any
++     * on_add hook or OnAdd observer runs (see flecs_set_value_fill). */
++    struct {
++        ecs_entity_t entity;
++        ecs_id_t component;
++        const void *value;
++    } set_value;
++
+     /* --  Data storage -- */
+     ecs_store_t store;
+ 
+@@ -5864,6 +5882,14 @@
      if (deferred) {
          return true;
      }
@@ -32,7 +64,79 @@
      flecs_check_exclusive_world_access_write(stage->world);
      flecs_commands_begin(stage->world, stage);
      return false;
-@@ -10079,6 +10087,7 @@
+@@ -6956,9 +6982,19 @@
+ 
+                     bool move_hook = ti->hooks.move != NULL;
+                     ECS_TABLE_LOCK(world, r->table);
+-                    flecs_type_info_move(dst.ptr, ptr, 1, ti);
+-                    if (move_hook) {
+-                        flecs_type_info_dtor(ptr, 1, ti);
++                    if (!move_hook && ti->hooks.move_dtor && ti->hooks.ctor &&
++                        ti->hooks.ctor != flecs_default_ctor)
++                    {
++                        /* [flecs-rust] Rust types have a move_dtor but no move:
++                         * a byte copy would leak the value the constructor
++                         * made. The default ctor only zero-fills, so there
++                         * is nothing to drop after it. */
++                        flecs_type_info_move_dtor(dst.ptr, ptr, 1, ti);
++                    } else {
++                        flecs_type_info_move(dst.ptr, ptr, 1, ti);
++                        if (move_hook) {
++                            flecs_type_info_dtor(ptr, 1, ti);
++                        }
+                     }
+                     ECS_TABLE_UNLOCK(world, r->table);
+ 
+@@ -7170,9 +7206,40 @@
+             break;
+         case EcsCmdEmplace:
+             {
++                /* [flecs-rust] Move the queued value into the component while
++                 * it is added, before its OnAdd hooks and observers run. */
+                 bool is_new;
++                ecs_record_t *r = flecs_entities_get(world, e);
++                ecs_table_t *prev_table = r ? r->table : NULL;
++                const void *prev_value = world->set_value.value;
++                ecs_entity_t prev_entity = world->set_value.entity;
++                ecs_id_t prev_component = world->set_value.component;
++                world->set_value.entity = e;
++                world->set_value.component = cmd->id;
++                world->set_value.value = cmd->is._1.value;
+                 ecs_emplace_id(world, e, id,
+                     flecs_itosize(cmd->is._1.size), &is_new);
++                bool filled = !world->set_value.value;
++                world->set_value.entity = prev_entity;
++                world->set_value.component = prev_component;
++                world->set_value.value = prev_value;
++                world->info.cmd.ensure_count ++;
++                if (filled) {
++                    r = flecs_entities_get(world, e);
++                    if (r && r->table) {
++                        flecs_table_mark_dirty(world, r->table, cmd->id);
++                        const ecs_type_info_t *ti = ecs_get_type_info(
++                            world, cmd->id);
++                        if (ti && ti->hooks.on_replace) {
++                            /* As set(): the old value of a new component is
++                             * unspecified, here it is the new value. */
++                            void *ptr = ecs_get_mut_id(world, e, cmd->id);
++                            flecs_invoke_replace_hook(world, r->table, e,
++                                cmd->id, ptr, ptr, ti, prev_table);
++                        }
++                    }
++                    break;
++                }
+                 if (!is_new) {
+                     kind = EcsCmdEnsure;
+                 }
+@@ -7180,7 +7247,6 @@
+             flecs_set_id_move(world, e,
+                 cmd->id, flecs_itosize(cmd->is._1.size),
+                 cmd->is._1.value, kind);
+-            world->info.cmd.ensure_count ++;
+             break;
+         case EcsCmdEnsure:
+         case EcsCmdEnsureDontFragment:
+@@ -10079,6 +10145,7 @@
      ecs_id_t component)
  {
      ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
@@ -40,7 +144,7 @@
      flecs_poly_assert(world, ecs_world_t);
      flecs_assert_entity_valid(world, entity, "get");
      ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
-@@ -10196,6 +10205,7 @@
+@@ -10196,6 +10263,7 @@
      ecs_id_t component)
  {
      ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
@@ -48,7 +152,54 @@
      flecs_poly_assert(world, ecs_world_t);
      ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
      ecs_check(ecs_id_is_valid(world, component), ECS_INVALID_PARAMETER, NULL);
-@@ -42672,6 +42682,15 @@
+@@ -10313,7 +10381,10 @@
+     ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
+     flecs_assert_entity_valid(world, entity, "emplace");
+     flecs_assert_component_valid(world, entity, component, "emplace");
+-    ecs_dbg_assert(!flecs_component_has_on_replace(world, component, "emplace"),
++    /* [flecs-rust] Unless the value is known: set() emplaces the value it has. */
++    ecs_dbg_assert(
++        ((const ecs_world_t*)ecs_get_world(world))->set_value.value ||
++        !flecs_component_has_on_replace(world, component, "emplace"),
+         ECS_INVALID_PARAMETER,
+         "cannot call emplace() for component '%s' which has an on_replace hook "
+         "(use set()/entity::replace())",
+@@ -41519,6 +41590,25 @@
+     return ptr;
+ }
+ 
++bool flecs_set_value_fill(
++    ecs_world_t *world,
++    ecs_entity_t entity,
++    ecs_id_t component,
++    void *ptr,
++    ecs_size_t size)
++{
++    const void *value = world->set_value.value;
++    if (!value || world->set_value.entity != entity ||
++        world->set_value.component != component)
++    {
++        return false;
++    }
++
++    ecs_os_memcpy(ptr, value, size);
++    world->set_value.value = NULL;
++    return true;
++}
++
+ void* flecs_component_sparse_emplace(
+     ecs_world_t *world,
+     ecs_component_record_t *cr,
+@@ -41539,6 +41629,8 @@
+         return ptr;
+     }
+ 
++    flecs_set_value_fill(world, entity, cr->id, ptr, ti->size); /* [flecs-rust] */
++
+     ecs_iter_action_t on_add = ti->hooks.on_add;
+     if (!on_add) {
+         return ptr;
+@@ -42672,6 +42764,15 @@
  #define FLECS_LOCKED_STORAGE_MSG(operation) \
      "a " #operation " failed because the table is locked, to defer pass a stage to the operation instead of a world"
  
@@ -64,7 +215,7 @@
  /* Cleanup table storage */
  static void flecs_table_fini_data(
      ecs_world_t *world,
-@@ -42679,8 +42698,7 @@
+@@ -42679,8 +42780,7 @@
      bool do_on_remove,
      bool deallocate)
  {
@@ -74,7 +225,7 @@
  
      if (do_on_remove) {
          flecs_table_notify_on_remove(world, table);        
-@@ -42817,7 +42835,7 @@
+@@ -42817,7 +42917,7 @@
      flecs_increment_table_version(world, table);
  
      bool is_root = table == &world->store.root;
@@ -83,7 +234,7 @@
      ecs_assert((world->flags & EcsWorldFini) || !table->keep, ECS_INVALID_OPERATION, 
          "cannot delete table (still in use): '[%s]'",
          flecs_errstr(ecs_table_str(world, table)));
-@@ -42898,8 +42916,7 @@
+@@ -42898,8 +42998,7 @@
      ecs_world_t *world,
      ecs_table_t *table)
  {
@@ -93,7 +244,7 @@
      flecs_table_clear_edges(world, table);
  }
  
-@@ -43069,8 +43086,7 @@
+@@ -43069,8 +43168,7 @@
      bool construct,
      bool on_add)
  {
@@ -103,7 +254,7 @@
      flecs_table_check_sanity(table);
  
      int32_t count = table->data.count;
-@@ -43201,8 +43217,7 @@
+@@ -43201,8 +43299,7 @@
  {
      ecs_assert(world != NULL, ECS_INTERNAL_ERROR, NULL);
      ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
@@ -113,7 +264,33 @@
  
      flecs_table_check_sanity(table);
  
-@@ -43369,8 +43384,8 @@
+@@ -43356,6 +43453,25 @@
+     }
+ }
+ 
++/* [flecs-rust] Before the add hooks of an emplaced column run. */
++static void flecs_table_fill_set_value(
++    ecs_world_t *world,
++    ecs_table_t *table,
++    int32_t column_index,
++    ecs_entity_t entity,
++    int32_t row,
++    ecs_id_t id,
++    ecs_id_t emplace_id)
++{
++    if (id != emplace_id || !world->set_value.value) {
++        return;
++    }
++
++    ecs_column_t *column = &table->data.columns[column_index];
++    flecs_set_value_fill(world, entity, id,
++        ECS_ELEM(column->data, column->ti->size, row), column->ti->size);
++}
++
+ /* Move entity from src to dst table */
+ void flecs_table_move(
+     ecs_world_t *world,
+@@ -43369,8 +43485,8 @@
  {
      ecs_assert(dst_table != NULL, ECS_INTERNAL_ERROR, NULL);
      ecs_assert(src_table != NULL, ECS_INTERNAL_ERROR, NULL);
@@ -124,7 +301,43 @@
  
      ecs_assert(src_index >= 0, ECS_INTERNAL_ERROR, NULL);
      ecs_assert(dst_index >= 0, ECS_INTERNAL_ERROR, NULL);
-@@ -43470,8 +43485,7 @@
+@@ -43380,6 +43496,17 @@
+ 
+     if (!((dst_table->flags | src_table->flags) & (EcsTableIsComplex|EcsTableHasIsA))) {
+         flecs_table_fast_move(dst_table, dst_index, src_table, src_index);
++        /* [flecs-rust] The emplaced column has no hooks here, but OnAdd
++         * observers that run after the move read it. */
++        if (emplace_id && world->set_value.value) {
++            int32_t column = ecs_table_get_column_index(
++                world, dst_table, emplace_id);
++            if (column != -1) {
++                ecs_column_t *c = &dst_table->data.columns[column];
++                flecs_set_value_fill(world, dst_entity, emplace_id,
++                    ECS_ELEM(c->data, c->ti->size, dst_index), c->ti->size);
++            }
++        }
+         flecs_table_check_sanity(dst_table);
+         flecs_table_check_sanity(src_table);
+         return;
+@@ -43430,6 +43557,8 @@
+             }
+         } else {
+             if (dst_id < src_id) {
++                flecs_table_fill_set_value(world, dst_table, i_new, /* [flecs-rust] */
++                    dst_entity, dst_index, dst_id, emplace_id);
+                 flecs_table_invoke_add_hooks(world, dst_table,
+                     i_new, &dst_entity, dst_index, 1, dst_id != emplace_id);
+             } else {
+@@ -43444,6 +43573,8 @@
+     }
+ 
+     for (; (i_new < dst_column_count); i_new ++) {
++        flecs_table_fill_set_value(world, dst_table, i_new, /* [flecs-rust] */
++            dst_entity, dst_index, flecs_column_id(dst_table, i_new), emplace_id);
+         flecs_table_invoke_add_hooks(world, dst_table, i_new,
+             &dst_entity, dst_index, 1,
+             flecs_column_id(dst_table, i_new) != emplace_id);
+@@ -43470,8 +43601,7 @@
      int32_t to_add,
      const ecs_entity_t *ids)
  {
@@ -134,7 +347,7 @@
  
      /* Update entity index before calling hooks. */
      int32_t i;
-@@ -43495,8 +43509,7 @@
+@@ -43495,8 +43625,7 @@
      ecs_table_t *table)
  {
      ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
@@ -144,7 +357,7 @@
      (void)world;
  
      flecs_table_check_sanity(table);
-@@ -43562,8 +43575,7 @@
+@@ -43562,8 +43691,7 @@
  {    
      (void)world;
  
@@ -154,7 +367,7 @@
      ecs_assert(row_1 >= 0, ECS_INTERNAL_ERROR, NULL);
      ecs_assert(row_2 >= 0, ECS_INTERNAL_ERROR, NULL);
  
-@@ -43648,10 +43660,8 @@
+@@ -43648,10 +43776,8 @@
      ecs_table_t *dst_table,
      ecs_table_t *src_table)
  {
@@ -167,7 +380,7 @@
      flecs_table_check_sanity(src_table);
      flecs_table_check_sanity(dst_table);
  
-@@ -51036,6 +51046,10 @@
+@@ -51036,6 +51162,10 @@
  
  struct ecs_script_future_t {
      ecs_entity_t type;
@@ -178,7 +391,7 @@
      ecs_value_t value;
      char *error;
      ecs_entity_t error_id;
-@@ -93774,6 +93788,9 @@
+@@ -93774,6 +93904,9 @@
      bool is_async_block;
      bool retains_script;
      bool free_pending;
@@ -188,7 +401,7 @@
  };
  
  static void flecs_script_future_lock(
-@@ -93819,6 +93836,10 @@
+@@ -93819,6 +93952,10 @@
  {
      ecs_script_future_t *future = ecs_os_calloc_t(ecs_script_future_t);
      future->type = type;
@@ -199,7 +412,7 @@
      future->cancel = calldata->async_cancel;
      future->function_ctx = (ecs_function_ctx_t){
          .world = world,
-@@ -93934,7 +93955,9 @@
+@@ -93934,7 +94071,9 @@
      }
  
      if (future->value.ptr) {
@@ -210,7 +423,7 @@
      }
  
      ecs_os_free(future->error);
-@@ -93964,9 +93987,10 @@
+@@ -93964,9 +94103,10 @@
          goto error;
      }
  
@@ -224,7 +437,7 @@
      future->status = EcsScriptFutureResolved;
      flecs_script_future_unlock(future);
      return 0;
-@@ -94259,6 +94283,77 @@
+@@ -94259,6 +94399,77 @@
      return true;
  }
  
@@ -302,7 +515,7 @@
  static void flecs_script_task_push_this(
      ecs_script_eval_visitor_t *v,
      ecs_script_runtime_t *runtime,
-@@ -94393,6 +94488,8 @@
+@@ -94393,6 +94604,8 @@
          v->vars = ecs_script_vars_pop(v->vars);
      }
  
@@ -311,7 +524,7 @@
      if (task->is_async_block) {
          flecs_script_state_fini(&task->state);
      }
-@@ -94480,6 +94577,7 @@
+@@ -94480,6 +94693,7 @@
      }
  
      result->initial_vars = result->v->vars;
@@ -319,7 +532,7 @@
      return result;
  error:
      return NULL;
-@@ -94518,12 +94616,16 @@
+@@ -94518,12 +94732,16 @@
      world_rt->error = false;
      world_rt->eval_depth ++;
      flecs_script_run_status_t status;
@@ -337,7 +550,7 @@
      world_rt->eval_depth --;
      bool nested_error = world_rt->error;
      world_rt->error = prev_error;
-@@ -94916,6 +95018,7 @@
+@@ -94916,6 +95134,7 @@
      }
  
      task->initial_vars = tv->vars;
