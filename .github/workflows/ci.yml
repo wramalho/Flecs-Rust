@@ -68,7 +68,7 @@ jobs:
       # regenerate with the flake's pinned toolchain, exactly as locally.
       - uses: cachix/install-nix-action@v31
       - name: regenerate bindings
-        run: nix develop .#msrv --command cargo build -p flecs_ecs --features flecs_regenerate_binding
+        run: nix develop .#msrv --command cargo build -p flecs_ecs --features flecs_regenerate_binding,flecs_script_math,flecs_script_platform
       - name: check for drift
         run: git diff --exit-code flecs_ecs_sys/src/bindings.rs flecs_ecs_sys/src/bindings_release.rs
 
