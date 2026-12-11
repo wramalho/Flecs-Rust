@@ -58,8 +58,11 @@ flecs_safety_locks = []
  # require caching such as group_by and order_by will still use caching.
 flecs_default_to_uncached_queries = []
 
-# Math functions for flecs script (may require linking with libm) */
-flecs_script_math = []
+# Math functions for flecs script (links with libm)
+flecs_script_math = ["flecs_script"]
+
+# Platform constants for flecs script (Flecs 4.2)
+flecs_script_platform = ["flecs_script"]
 
 # Enable flecs performance tracing
 flecs_perf_trace = []
@@ -75,6 +78,12 @@ flecs_script = ["flecs_module", "flecs_meta", "flecs_doc"]
 
 # Async/await for flecs script: async functions, futures and resumable tasks (Flecs 4.2)
 flecs_script_async = ["flecs_script"]
+
+# Mouse, keyboard and focus events for flecs script (Flecs 4.2)
+flecs_script_input = ["flecs_script_async"]
+
+# Command line interface for interacting with a world (Flecs 4.2)
+flecs_script_shell = ["flecs_script", "flecs_json"]
 
 # Access runtime statistics
 flecs_stats = ["flecs_pipeline", "flecs_timer", "flecs_module"]

@@ -69,6 +69,18 @@ Flecs $(cat flecs_ecs_sys/patches/FLECS_VERSION)  (distr/flecs.{c,h})
   it unresolved rejects it, so the awaiting task fails instead of hanging.
 - `script.task(entity)` runs a parsed script that uses `await`; `async { … }` blocks are
   resumed by `world.progress()`, or by `world.progress_script_tasks()` without a pipeline.
+- `promise.reject_with(error_entity, msg)` raises an error scripts can `catch(Error)`.
+- Global variables: `script_const_var`, `script_mut_var`, `set_script_mut_var` and the
+  getters, for numbers, `bool` and `String`.
+- Input (`flecs_script_input`): `emit_script_mouse_event`, `emit_script_keyboard_event`,
+  `set_script_focus`, `set_script_input_hooks`; scripts wait with `flecs.script.on`. The
+  input and shell modules are imported when a world is created: their component ids are
+  global in C, so they must be the same in every world.
+- Shell (`flecs_script_shell`): `script_shell_session`, `run_script_shell`. Like in Flecs it
+  is in the default features, and the REST addon then serves it too.
+- Opt-in, as in Flecs: `flecs_script_math` (`world.import::<ScriptMath>()`) and
+  `flecs_script_platform` (`ScriptPlatform`).
+- `examples/flecs/script` has the scripts of Flecs 4.2.0; `script_examples_run` runs them.
 - A panic in either kind of function is re-raised to the Rust caller after Flecs has
   cleaned up.
 
@@ -88,6 +100,15 @@ Other 4.2 changes, following upstream:
 - `build.rs` enables the features 4.2 moved to addons (`FLECS_PREFAB`,
   `FLECS_CACHED_QUERIES`, `FLECS_QUERY_PLANS`, `FLECS_ENTITY_RANGES`, `FLECS_FRAME`,
   `FLECS_CONSTRAINT_TRAITS`, `FLECS_MULTI_WORLD`).
+
+## Flecs 4.2 C API without a Rust wrapper
+
+Use `flecs_ecs::sys` for these: script methods (`ecs_method_init`, `ecs_async_method_init`)
+and calling functions from Rust (`ecs_function_call`), script edits (`ecs_script_edits_*`,
+`ecs_script_undo`, `ecs_script_entity_source`), `ecs_script_template_update`,
+`ecs_type_to_script`, shell resources, `ecs_insert_w_values`, `ecs_ref_from_ptr`,
+`ecs_new_from_range`. Global script variables of component types are only accessible
+from scripts.
 
 ## Status and testing
 
