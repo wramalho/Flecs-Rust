@@ -97,6 +97,163 @@ impl World {
     }
 }
 
+/// A file a shell session stores for its clients, see
+/// [`World::create_script_shell_resource`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScriptShellResource {
+    /// Name of the resource, unique within the session. Clients fetch it with
+    /// `GET /shell/session/<session>/resource/<name>` from the REST API.
+    pub name: String,
+    /// Content type, for example `image/png`.
+    pub content_type: Option<String>,
+}
+
+impl World {
+    /// Stores `data` as a resource of a shell session, in a new file in
+    /// `.flecs/shell/<session>/` under the current directory. The directory is
+    /// deleted with the session.
+    ///
+    /// # Returns
+    ///
+    /// The resource, or `None` when `session` is not a session or the file
+    /// could not be written.
+    ///
+    /// # Panics
+    ///
+    /// When called on a stage or while the world is readonly (in a system).
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_shell_resource_create`
+    pub fn create_script_shell_resource(
+        &self,
+        session: impl IntoEntity,
+        content_type: Option<&str>,
+        data: &[u8],
+    ) -> Option<ScriptShellResource> {
+        self.assert_script_shell();
+        let session = *session.into_entity(self);
+        if !self.is_script_shell_session(session) {
+            return None;
+        }
+        let size = i32::try_from(data.len()).ok()?;
+        let content_type = content_type.map(|c| compact_str::format_compact!("{}\0", c));
+        let content_type_ptr = content_type
+            .as_ref()
+            .map_or(core::ptr::null(), |c| c.as_ptr().cast::<c_char>());
+        // SAFETY: zero is a valid value of this plain C struct.
+        let mut resource: sys::ecs_shell_resource_t = unsafe { core::mem::zeroed() };
+        // SAFETY: the world is valid, the module imported, `session` is a
+        // session, the strings are null-terminated and `data` has `size` bytes.
+        let rc = unsafe {
+            sys::ecs_shell_resource_create(
+                self.ptr_mut(),
+                session,
+                content_type_ptr,
+                data.as_ptr().cast(),
+                size,
+                &mut resource,
+            )
+        };
+        // SAFETY: on success the members are strings that we own and free
+        // here; on failure they are left null.
+        unsafe {
+            let result = ScriptShellResource {
+                name: c_string(resource.name).unwrap_or_default(),
+                content_type: c_string(resource.content_type),
+            };
+            let free = sys::ecs_os_api.free_.expect("os api is missing");
+            free(resource.name.cast());
+            free(resource.content_type.cast());
+            (rc == 0).then_some(result)
+        }
+    }
+
+    /// Reads a resource of a shell session.
+    ///
+    /// # Returns
+    ///
+    /// The data and the content type, or `None` when the session has no
+    /// resource with this name or it could not be read.
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_shell_resource_read`
+    pub fn read_script_shell_resource(
+        &self,
+        session: impl IntoEntity,
+        name: &str,
+    ) -> Option<(Vec<u8>, Option<String>)> {
+        self.assert_script_shell();
+        let session = *session.into_entity(self);
+        if !self.is_script_shell_session(session) {
+            return None;
+        }
+        let name = compact_str::format_compact!("{}\0", name);
+        let mut size = 0;
+        let mut content_type: *const c_char = core::ptr::null();
+        // SAFETY: the world is valid, `session` is a session, `name` is
+        // null-terminated and the out pointers are valid.
+        let data = unsafe {
+            sys::ecs_shell_resource_read(
+                self.ptr_mut(),
+                session,
+                name.as_ptr().cast(),
+                &mut size,
+                &mut content_type,
+            )
+        };
+        if data.is_null() {
+            return None;
+        }
+        // SAFETY: Flecs returned `size` bytes it allocated for us, and a
+        // content type owned by the session.
+        unsafe {
+            let bytes =
+                core::slice::from_raw_parts(data.cast::<u8>(), size.max(0) as usize).to_vec();
+            sys::ecs_os_api.free_.expect("os api is missing")(data);
+            Some((bytes, c_string(content_type)))
+        }
+    }
+
+    /// The session of the shell command that is running, or `None` outside of
+    /// [`World::run_script_shell`]. Commands use it to create resources.
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_shell_get_session`
+    pub fn running_script_shell_session(&self) -> Option<EntityView<'_>> {
+        // SAFETY: the world is valid.
+        let session = unsafe { sys::ecs_shell_get_session(self.ptr_mut()) };
+        (session != 0).then(|| self.entity_from_id(session))
+    }
+
+    /// Whether `entity` is an alive shell session.
+    fn is_script_shell_session(&self, entity: sys::ecs_entity_t) -> bool {
+        // SAFETY: the world is valid and the module imported, so the session
+        // component id is set.
+        unsafe {
+            entity != 0
+                && sys::ecs_is_alive(self.ptr_mut(), entity)
+                && sys::ecs_has_id(self.ptr_mut(), entity, sys::FLECS_IDEcsCommandSessionID_)
+        }
+    }
+}
+
+/// Copies a C string, `None` when it is null.
+///
+/// # Safety
+///
+/// `ptr` must be null or a valid, null-terminated string.
+unsafe fn c_string(ptr: *const c_char) -> Option<String> {
+    // SAFETY: as documented above.
+    (!ptr.is_null()).then(|| {
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
 /// # Safety
 ///
 /// `vec` must hold initialized elements of type `T`.

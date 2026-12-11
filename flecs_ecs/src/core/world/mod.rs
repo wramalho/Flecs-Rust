@@ -39,6 +39,8 @@ pub use world::*;
 #[derive(Clone, Copy)]
 pub struct EntityRange<'w> {
     pub(crate) ptr: core::ptr::NonNull<sys::ecs_entity_range_t>,
+    /// The world that owns the range: Flecs only checks that in debug builds.
+    pub(crate) world: *const sys::ecs_world_t,
     pub(crate) _marker: core::marker::PhantomData<&'w World>,
 }
 

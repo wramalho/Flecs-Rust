@@ -538,3 +538,25 @@ fn refs_ref_world() {
         (&world).world_ptr_mut() as *const _
     );
 }
+
+// ─── Ref from an existing pointer ────────────────────────────────────────────
+
+#[test]
+fn refs_from_ptr() {
+    let world = World::new();
+    let e = world.entity().set(Position { x: 10, y: 20 });
+    // SAFETY: the world is valid and `e` has `Position`.
+    let ptr = unsafe {
+        flecs_ecs::sys::ecs_get_mut_id(world.ptr_mut(), *e.id(), *world.component_id::<Position>())
+    }
+    .cast::<Position>();
+
+    // SAFETY: `ptr` is the `Position` of `e`, just read.
+    let mut r = unsafe { CachedRef::<Position>::from_ptr(&world, e, id::<Position>(), ptr) };
+    r.get(|pos| pos.x += 1);
+    e.get::<&Position>(|pos| assert_eq!((pos.x, pos.y), (11, 20)));
+
+    // The ref follows the component when the entity changes table.
+    e.add(id::<Velocity>());
+    r.get(|pos| assert_eq!(pos.x, 11));
+}

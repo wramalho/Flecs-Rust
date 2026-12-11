@@ -30,3 +30,37 @@ fn script_shell_reports_errors() {
     assert!(result.results.is_empty());
     assert!(result.errors[0].contains("session"), "{result:?}");
 }
+
+#[test]
+fn script_shell_resources() {
+    let world = World::new();
+    let session = world.script_shell_session();
+    assert!(world.running_script_shell_session().is_none());
+
+    let resource = world
+        .create_script_shell_resource(session, Some("text/plain"), b"hello")
+        .expect("created");
+    assert!(!resource.name.is_empty());
+    assert_eq!(resource.content_type.as_deref(), Some("text/plain"));
+
+    let (data, content_type) = world
+        .read_script_shell_resource(session, &resource.name)
+        .expect("read back");
+    assert_eq!(data, b"hello");
+    assert_eq!(content_type.as_deref(), Some("text/plain"));
+
+    assert!(
+        world
+            .read_script_shell_resource(session, "missing")
+            .is_none()
+    );
+    assert!(
+        world
+            .create_script_shell_resource(world.entity(), None, b"x")
+            .is_none(),
+        "not a session"
+    );
+
+    // Deleting the session deletes its resource files.
+    session.destruct();
+}

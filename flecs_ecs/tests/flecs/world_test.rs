@@ -2227,3 +2227,28 @@ fn context_operations() {
     let ctx = world.context();
     assert_eq!(ctx as *const i32, &ctx_val as *const i32);
 }
+
+#[test]
+fn entity_from_range_keeps_active_range() {
+    let world = World::new();
+    let range = world.entity_range_new(600_000, 600_010);
+
+    let a = world.entity_from_range(range);
+    let b = world.entity_from_range(range);
+    assert_eq!(*a.id(), 600_000);
+    assert_eq!(*b.id(), 600_001);
+    assert!(*world.entity().id() < 600_000);
+
+    // A recycled id of the range is used first.
+    b.destruct();
+    assert_eq!(world.entity_from_range(range).id().0 as u32, 600_001);
+}
+
+#[test]
+#[should_panic(expected = "entity range belongs to another world")]
+fn entity_from_range_of_other_world_panics() {
+    let world = World::new();
+    let other = World::new();
+    let range = other.entity_range_new(700_000, 0);
+    world.entity_from_range(range);
+}

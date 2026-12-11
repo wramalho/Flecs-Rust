@@ -73,6 +73,72 @@ impl<'a, T> CachedRef<'a, T> {
         }
     }
 
+    /// Creates a ref from a pointer to the component that the caller already
+    /// has, which saves the lookup [`CachedRef::new`] does.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must point to the `component` of `entity` in the world's storage,
+    /// as returned by a get operation since the last change to the entity's
+    /// components: the ref returns it as long as the entity's table is
+    /// unchanged. Debug builds check this.
+    ///
+    /// # Panics
+    ///
+    /// When `entity` doesn't have `component`.
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_ref_from_ptr`
+    pub unsafe fn from_ptr(
+        world: impl WorldProvider<'a>,
+        entity: impl Into<Entity>,
+        component: impl IntoId,
+        ptr: *mut T,
+    ) -> CachedRef<'a, T> {
+        let stage_world = world.world();
+        // SAFETY: the world we were called with may be a stage; ecs_ref_*
+        // operations use the world itself.
+        let world_ptr = unsafe {
+            sys::ecs_get_world(stage_world.world_ptr_mut() as *const c_void)
+                as *mut sys::ecs_world_t
+        };
+        // SAFETY: `world_ptr` is the valid world of `stage_world`.
+        let world = unsafe { WorldRef::from_ptr(world_ptr) };
+        let entity = *entity.into();
+        let id = *component.into_id(stage_world);
+
+        const {
+            assert!(
+                core::mem::size_of::<T>() != 0,
+                "Cached Ref cannot be created for zero-sized types / tags."
+            );
+        }
+
+        debug_assert!(
+            // SAFETY: the world is valid.
+            core::ptr::eq(
+                unsafe { sys::ecs_get_id(world_ptr, entity, id) },
+                ptr.cast_const().cast::<c_void>()
+            ),
+            "pointer does not match the component of the entity"
+        );
+
+        // SAFETY: the world is valid, and `ptr` is the component (caller).
+        let component_ref =
+            unsafe { sys::ecs_ref_from_ptr(world_ptr, entity, id, ptr.cast::<c_void>()) };
+        assert_ne!(
+            component_ref.entity, 0,
+            "Tried to create invalid `CachedRef` type."
+        );
+        CachedRef::<T> {
+            world,
+            component_ref,
+            component_id: id,
+            _marker: PhantomData,
+        }
+    }
+
     /// Return entity associated with reference.
     pub fn entity(&self) -> EntityView<'a> {
         EntityView::new_from(self.world, self.component_ref.entity)

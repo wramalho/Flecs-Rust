@@ -16,3 +16,4 @@ test_projects/
 /docs/
 tmp/
 .claude/
+flecs_ecs/.flecs/
