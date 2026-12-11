@@ -125,6 +125,11 @@ flecs_module = ["flecs_ecs_sys/flecs_module"]
 # ECS data definition format
 flecs_script = ["flecs_ecs_sys/flecs_script", "flecs_meta", "flecs_doc", "flecs_module"]
 flecs_script_async = ["flecs_ecs_sys/flecs_script_async", "flecs_script"]
+# Not in the default features, like in Flecs
+flecs_script_math = ["flecs_ecs_sys/flecs_script_math", "flecs_script"]
+flecs_script_platform = ["flecs_ecs_sys/flecs_script_platform", "flecs_script"]
+flecs_script_input = ["flecs_ecs_sys/flecs_script_input", "flecs_script_async"]
+flecs_script_shell = ["flecs_ecs_sys/flecs_script_shell", "flecs_script", "flecs_json"]
 
 # Access runtime statistics
 flecs_stats = ["flecs_ecs_sys/flecs_stats", "flecs_pipeline", "flecs_timer", "flecs_module"]
@@ -200,6 +205,8 @@ default = [
     "flecs_base",
     "flecs_script",
     "flecs_script_async",
+    "flecs_script_input",
+    "flecs_script_shell",
     "flecs_stats",
     "flecs_metrics",
     "flecs_alerts",

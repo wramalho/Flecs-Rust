@@ -48,6 +48,11 @@ impl WorldCtx {
         }
     }
 
+    /// Whether `id` is the id of a component registered from a Rust type.
+    pub(crate) fn is_rust_component(&self, id: u64) -> bool {
+        self.components_array.contains(&id) || self.components.values().any(|c| *c == id)
+    }
+
     pub(crate) fn world_dead_lock(&self) -> &Arc<Mutex<bool>> {
         &self.world_dead
     }
