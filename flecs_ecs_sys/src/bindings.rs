@@ -10729,7 +10729,7 @@ unsafe extern "C-unwind" {
 pub struct ecs_rust_set_t {
     pub ptr: *mut ::core::ffi::c_void,
     pub call_modified: bool,
-    pub is_new: bool,
+    pub value_moved: bool,
     #[doc = "Non-NULL when not deferred: call flecs_commands_end(world, stage)\n after writing *ptr and before ecs_modified_id."]
     pub world: *mut ecs_world_t,
     pub stage: *mut ecs_stage_t,
