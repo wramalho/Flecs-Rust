@@ -61,6 +61,8 @@ mod world;
 
 #[cfg(feature = "flecs_script_async")]
 mod async_fn;
+#[cfg(feature = "flecs_script_async")]
+mod async_method;
 #[cfg(feature = "flecs_script_input")]
 mod input;
 #[cfg(feature = "flecs_script_shell")]
@@ -77,6 +79,8 @@ pub use unmanaged_script::*;
 pub(crate) use async_fn::install_progress_tasks_system;
 #[cfg(feature = "flecs_script_async")]
 pub use async_fn::*;
+#[cfg(feature = "flecs_script_async")]
+pub use async_method::*;
 #[cfg(feature = "flecs_script_input")]
 pub use input::*;
 #[cfg(feature = "flecs_script_shell")]

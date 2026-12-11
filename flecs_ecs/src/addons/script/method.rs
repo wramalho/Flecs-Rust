@@ -13,10 +13,10 @@ extern crate alloc;
 use alloc::boxed::Box;
 
 /// What a method's callback needs: the closure and the type it is a method of.
-struct MethodCtx<F> {
+pub(super) struct MethodCtx<F> {
     /// Component id of the instance type.
-    instance_type: sys::ecs_entity_t,
-    func: F,
+    pub(super) instance_type: sys::ecs_entity_t,
+    pub(super) func: F,
 }
 
 /// The `extern "C-unwind"` callback of a method registered with
@@ -99,7 +99,7 @@ fn invoke<R>(f: impl FnOnce() -> R) -> Option<R> {
 }
 
 /// Logs a message through the Flecs log at error level.
-fn log_error(msg: &str) {
+pub(super) fn log_error(msg: &str) {
     let msg = compact_str::format_compact!("{}\0", msg);
     // SAFETY: `msg` is a valid, null-terminated C string without format
     // specifiers for the duration of the call.
@@ -113,13 +113,14 @@ fn log_error(msg: &str) {
     }
 }
 
-/// Checks that `function` is a synchronous script function (or method, per
-/// `component`) whose parameters are exactly `Args` and whose return type is
-/// `Ret`, so that calling it can't trip a Flecs assertion.
-fn check_signature<Args: ScriptArgs, Ret: ScriptValue>(
+/// Checks that `function` is a script function (or method, per `component`),
+/// async or not per `asynchronous`, whose parameters are exactly `Args` and
+/// whose return type is `Ret`, so that calling it can't trip a Flecs assertion.
+pub(super) fn check_signature<Args: ScriptArgs, Ret: ScriptValue>(
     world: &World,
     function: sys::ecs_entity_t,
     component: sys::ecs_id_t,
+    asynchronous: bool,
 ) -> bool {
     if function == 0 || !world.is_alive(function) {
         return false;
@@ -132,7 +133,12 @@ fn check_signature<Args: ScriptArgs, Ret: ScriptValue>(
     }
     // SAFETY: checked non-null above; the component lives while we read it.
     let f = unsafe { &*f };
-    if f.callback.is_none() || f.async_callback.is_some() || f.return_type != Ret::TYPE_ID {
+    let callable = if asynchronous {
+        f.async_callback.is_some()
+    } else {
+        f.callback.is_some() && f.async_callback.is_none()
+    };
+    if !callable || f.return_type != Ret::TYPE_ID {
         return false;
     }
     let count = f.params.count;
@@ -263,7 +269,7 @@ impl World {
         let function = *function.into();
         // SAFETY: reads a C global set when the script addon is imported.
         let component = unsafe { sys::FLECS_IDEcsScriptFunctionID_ };
-        if !check_signature::<Args, Ret>(self, function, component) {
+        if !check_signature::<Args, Ret>(self, function, component, false) {
             return None;
         }
 
@@ -325,7 +331,7 @@ impl World {
         let instance_type = *self.component_id::<T>();
         // SAFETY: reads a C global set when the script addon is imported.
         let component = unsafe { sys::FLECS_IDEcsScriptMethodID_ };
-        if !check_signature::<Args, Ret>(self, method, component) {
+        if !check_signature::<Args, Ret>(self, method, component, false) {
             return None;
         }
         // SAFETY: the world is valid and `method` is alive (checked above).
