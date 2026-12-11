@@ -111,6 +111,29 @@ pub trait ScriptArgs: Sized {
     #[doc(hidden)]
     unsafe fn decode(argv: *const sys::ecs_value_t, argc: i32)
     -> Result<Self, ScriptFunctionError>;
+
+    /// Writes one value per argument into the first [`Self::LEN`] entries of
+    /// `out`, pointing into `self`, for calling a function from Rust.
+    #[doc(hidden)]
+    fn values(&self, out: &mut [sys::ecs_value_t]);
+}
+
+impl ScriptArgs for () {
+    const LEN: usize = 0;
+
+    fn fill_types(_params: &mut [sys::ecs_script_parameter_t]) {}
+
+    unsafe fn decode(
+        _argv: *const sys::ecs_value_t,
+        argc: i32,
+    ) -> Result<Self, ScriptFunctionError> {
+        if argc != 0 {
+            return Err(ScriptFunctionError::ArgCount);
+        }
+        Ok(())
+    }
+
+    fn values(&self, _out: &mut [sys::ecs_value_t]) {}
 }
 
 /// Internal error returned by [`ScriptArgs::decode`] when the arguments passed
@@ -174,6 +197,20 @@ macro_rules! impl_script_args {
                     let arg = unsafe { &*argv.offset(i) };
                     unsafe { <$t as ScriptValue>::read(arg.ptr) }
                 },)+))
+            }
+
+            #[allow(non_snake_case)]
+            fn values(&self, out: &mut [sys::ecs_value_t]) {
+                let ($($t,)+) = self;
+                let mut i = 0usize;
+                $(
+                    out[i] = sys::ecs_value_t {
+                        type_: <$t as ScriptValue>::TYPE_ID,
+                        ptr: ($t as *const $t).cast_mut().cast(),
+                    };
+                    i += 1;
+                )+
+                let _ = i;
             }
         }
     };
