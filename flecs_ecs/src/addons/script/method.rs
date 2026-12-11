@@ -113,6 +113,20 @@ fn log_error(msg: &str) {
     }
 }
 
+/// Whether `f` is an async function. `async_callback` exists in the C struct
+/// only when Flecs is built with `FLECS_SCRIPT_ASYNC`, so without the
+/// `flecs_script_async` feature no function is async and the field isn't read.
+#[cfg(feature = "flecs_script_async")]
+fn is_async(f: &sys::ecs_script_function_t) -> bool {
+    f.async_callback.is_some()
+}
+
+/// Whether `f` is an async function: never, without `flecs_script_async`.
+#[cfg(not(feature = "flecs_script_async"))]
+fn is_async(_f: &sys::ecs_script_function_t) -> bool {
+    false
+}
+
 /// Checks that `function` is a synchronous script function (or method, per
 /// `component`) whose parameters are exactly `Args` and whose return type is
 /// `Ret`, so that calling it can't trip a Flecs assertion.
@@ -132,7 +146,7 @@ fn check_signature<Args: ScriptArgs, Ret: ScriptValue>(
     }
     // SAFETY: checked non-null above; the component lives while we read it.
     let f = unsafe { &*f };
-    if f.callback.is_none() || f.async_callback.is_some() || f.return_type != Ret::TYPE_ID {
+    if f.callback.is_none() || is_async(f) || f.return_type != Ret::TYPE_ID {
         return false;
     }
     let count = f.params.count;
