@@ -143,9 +143,17 @@ Other 4.2 changes, following upstream:
 
 ## Flecs 4.2 C API without a Rust wrapper
 
-Use `flecs_ecs::sys` for these: shell resources, `ecs_insert_w_values`, `ecs_ref_from_ptr`,
-`ecs_new_from_range`. Global script variables of component types are only accessible
-from scripts.
+`ecs_insert_w_values` has no wrapper on purpose: it is `ecs_new` followed by
+`ecs_set_id` for each value, which copies the values, so `world.entity().set(a).set(b)`
+does the same and moves them instead. Global script variables of component types are
+only accessible from scripts.
+
+Wrapped in this fork: shell resources (`create_script_shell_resource`,
+`read_script_shell_resource`, `running_script_shell_session`), `CachedRef::from_ptr`
+(`ecs_ref_from_ptr`, unsafe: the pointer must be the entity's component) and
+`world.entity_from_range(range)` (`ecs_new_from_range`). Entity ranges remember their
+world, and using one in another world panics, because Flecs only checks it in debug
+builds.
 
 ## Status and testing
 

@@ -1067,6 +1067,7 @@ impl World {
         let ptr = unsafe { sys::ecs_entity_range_new(self.raw_world.as_ptr(), min, max) };
         EntityRange {
             ptr: NonNull::new(ptr.cast_mut()).expect("ecs_entity_range_new returned null"),
+            world: self.real_world_ptr(),
             _marker: PhantomData,
         }
     }
@@ -1084,7 +1085,15 @@ impl World {
     ///
     /// * [`World::entity_range_new()`]
     /// * [`World::entity_range_get()`]
+    ///
+    /// # Panics
+    ///
+    /// When the range belongs to another world.
     pub fn entity_range_set(&self, range: EntityRange<'_>) {
+        assert!(
+            range.world == self.real_world_ptr(),
+            "entity range belongs to another world"
+        );
         unsafe { sys::ecs_entity_range_set(self.raw_world.as_ptr(), range.ptr.as_ptr()) };
     }
 
@@ -1101,8 +1110,47 @@ impl World {
         let ptr = unsafe { sys::ecs_entity_range_get(self.raw_world.as_ptr()) };
         NonNull::new(ptr.cast_mut()).map(|ptr| EntityRange {
             ptr,
+            world: self.real_world_ptr(),
             _marker: PhantomData,
         })
+    }
+
+    /// Creates an entity with an id from `range`, without changing the active
+    /// range. A recycled id of the range is used first.
+    ///
+    /// # Panics
+    ///
+    /// When the range belongs to another world. Flecs aborts when the range
+    /// has no ids left, as it does for [`World::entity`] with an active range.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use flecs_ecs::prelude::*;
+    ///
+    /// let world = World::new();
+    /// let range = world.entity_range_new(5000, 0);
+    /// assert_eq!(world.entity_from_range(range).id(), 5000);
+    /// assert_ne!(world.entity().id(), 5001, "the active range is unchanged");
+    /// ```
+    ///
+    /// # See also
+    ///
+    /// * C API: `ecs_new_from_range`
+    pub fn entity_from_range(&self, range: EntityRange<'_>) -> EntityView<'_> {
+        assert!(
+            range.world == self.real_world_ptr(),
+            "entity range belongs to another world"
+        );
+        // SAFETY: the world is valid and the range was created in it.
+        let id = unsafe { sys::ecs_new_from_range(self.raw_world.as_ptr(), range.ptr.as_ptr()) };
+        EntityView::new_from(self, id)
+    }
+
+    /// The world itself, also when `self` is a stage.
+    fn real_world_ptr(&self) -> *const sys::ecs_world_t {
+        // SAFETY: `raw_world` is a valid world or stage.
+        unsafe { sys::ecs_get_world(self.raw_world.as_ptr() as *const core::ffi::c_void) }.cast()
     }
 
     /// Get the largest issued entity ID (not counting generation).
