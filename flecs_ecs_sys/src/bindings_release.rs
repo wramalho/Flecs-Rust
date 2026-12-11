@@ -10707,6 +10707,7 @@ unsafe extern "C-unwind" {
 pub struct ecs_rust_set_t {
     pub ptr: *mut ::core::ffi::c_void,
     pub call_modified: bool,
+    #[doc = "The value was moved into the component, which owns it now: the caller\n must forget its value. Otherwise ptr is a valid value to replace."]
     pub value_moved: bool,
     #[doc = "Non-NULL when not deferred: call flecs_commands_end(world, stage)\n after writing *ptr and before ecs_modified_id."]
     pub world: *mut ecs_world_t,
