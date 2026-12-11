@@ -429,10 +429,15 @@ impl<'a> ScriptEntityView<'a> {
     ///
     /// False when the history is empty or the reload failed.
     ///
+    /// # Panics
+    ///
+    /// On a stage or in a system: the reload deletes and recreates entities.
+    ///
     /// # See also
     ///
     /// * C API: `ecs_script_undo`
     pub fn undo(&mut self) -> bool {
+        super::assert_main_world(&self.world(), "script undo");
         let _script_call = super::script_call_guard();
         // SAFETY: the world is valid and the id is the script entity.
         unsafe { sys::ecs_script_undo(self.world_ptr_mut(), *self.id()) == 0 }

@@ -130,6 +130,17 @@ fn reload_with_edits_then_undo() {
 }
 
 #[test]
+#[should_panic(expected = "can't be called on a stage")]
+fn undo_in_system_panics() {
+    let world = world();
+    let script = world.script_named("scene").build_from_code(SCENE);
+    let id = *script.id();
+    world.defer(|stage| {
+        ScriptEntityView::new_from(stage, id).undo();
+    });
+}
+
+#[test]
 fn edits_of_template_body() {
     let world = world();
     let code =
