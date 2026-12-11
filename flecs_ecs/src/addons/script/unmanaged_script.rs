@@ -40,6 +40,11 @@ impl Drop for Script<'_> {
 }
 
 impl<'a> Script<'a> {
+    /// Returns the raw `ecs_script_t` pointer.
+    pub(super) fn raw_script(&self) -> *mut sys::ecs_script_t {
+        self.script
+    }
+
     /// Returns the raw `ecs_script_t` pointer, for the async task API.
     #[cfg(feature = "flecs_script_async")]
     pub(super) fn raw_ptr(&self) -> *mut sys::ecs_script_t {

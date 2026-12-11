@@ -99,6 +99,16 @@ see the component; otherwise it moves the value in without constructing. An
 - `world.call_script_async_function(func, args)` calls an async function from Rust and
   returns a `ScriptFuture`: `status()` (`Pending`, `Resolved(v)`, `Rejected`,
   `Cancelled`), `value()` and `cancel()`. Dropping it releases it.
+- Editing scripts while keeping their text: `script.edits()` (on a `ScriptEntityView` or a
+  parsed `Script`) records `set`, `set_expr`, `remove` and `delete` per entity, and
+  `apply()` returns the new code; `reload` it, and `undo()` goes back. An edit set of a
+  managed script stops working (returns `false`/`None`) once the script is reloaded,
+  because its edits point into the old code. `entity_source(e)` and
+  `world.script_entity_owner(e)` find the statement and the script that declared an
+  entity; `code()` and `error()` read the script.
+- Manual templates: add `world.script_template_manual()` to a template, and
+  `world.script_template_update(instance, template)` instantiates it on demand.
+  `world.type_to_script(type)` returns the code that declares a type.
 - `promise.reject_with(error_entity, msg)` raises an error scripts can `catch(Error)`.
 - Global variables: `script_const_var`, `script_mut_var`, `set_script_mut_var` and the
   getters, for numbers, `bool` and `String`.
@@ -133,9 +143,7 @@ Other 4.2 changes, following upstream:
 
 ## Flecs 4.2 C API without a Rust wrapper
 
-Use `flecs_ecs::sys` for these: script edits (`ecs_script_edits_*`,
-`ecs_script_undo`, `ecs_script_entity_source`), `ecs_script_template_update`,
-`ecs_type_to_script`, shell resources, `ecs_insert_w_values`, `ecs_ref_from_ptr`,
+Use `flecs_ecs::sys` for these: shell resources, `ecs_insert_w_values`, `ecs_ref_from_ptr`,
 `ecs_new_from_range`. Global script variables of component types are only accessible
 from scripts.
 

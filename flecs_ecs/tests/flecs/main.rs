@@ -54,6 +54,7 @@ mod safety;
 mod script_async_method_test;
 #[cfg(feature = "flecs_script_async")]
 mod script_async_test;
+mod script_edits_test;
 mod script_examples_test;
 mod script_function_test;
 #[cfg(feature = "flecs_script_input")]
