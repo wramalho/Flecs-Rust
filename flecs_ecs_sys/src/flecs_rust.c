@@ -97,16 +97,22 @@ error:
  * We don't modify upstream flecs_ensure because "ensure" semantically implies
  * construction. We can't use ecs_emplace_id because it debug-asserts no
  * on_replace (that assert protects the emplace public API where no new_ptr
- * is available, but we DO have new_ptr so it doesn't apply). */
+ * is available, but we DO have new_ptr so it doesn't apply).
+ *
+ * is_new is set to whether the component was added, in which case dst.ptr points to
+ * uninitialized memory. The caller can't derive this from the table of the entity:
+ * adding a DontFragment component doesn't change it. */
 static
 flecs_component_ptr_t flecs_rust_ensure(
     ecs_world_t *world,
     ecs_entity_t entity,
     ecs_id_t component,
     ecs_record_t *r,
-    ecs_size_t size)
+    ecs_size_t size,
+    bool *is_new)
 {
     flecs_component_ptr_t dst = {0};
+    *is_new = false;
 
     ecs_assert(r != NULL, ECS_INTERNAL_ERROR, NULL);
 
@@ -154,6 +160,20 @@ flecs_component_ptr_t flecs_rust_ensure(
         }
     }
 
+    /* Tables don't contain DontFragment components. flecs_ensure can add one again,
+     * which returns the existing value; here that would lose track of the value. */
+    if (!cr) {
+        cr = flecs_components_get(world, component);
+    }
+    if (cr && (cr->flags & EcsIdDontFragment)) {
+        dst.ptr = flecs_component_sparse_get(world, cr, table, entity);
+        if (dst.ptr) {
+            dst.ti = cr->type_info;
+            ecs_assert(dst.ti->size == size, ECS_INTERNAL_ERROR, NULL);
+            return dst;
+        }
+    }
+
     /* Entity doesn't have component — add WITHOUT constructor (emplace).
      * Exception: EcsParent must be default-constructed, because the
      * non-fragmenting child move hooks read Parent.value during the add
@@ -163,6 +183,7 @@ flecs_component_ptr_t flecs_rust_ensure(
         emplace_id = 0;
     }
     flecs_add_id_w_record(world, entity, r, component, emplace_id);
+    *is_new = true;
 
     /* Flush commands so the pointer we're fetching is stable */
     flecs_commands_end(world, world->stages[0]);
@@ -315,10 +336,9 @@ ecs_rust_set_t ecs_rust_set(
     ecs_record_t *r = flecs_entities_get(world, entity);
     ecs_table_t *prev_table = r->table;
     flecs_component_ptr_t dst = flecs_rust_ensure(world, entity, id, r,
-        flecs_uto(int32_t, size));
+        flecs_uto(int32_t, size), &result.is_new);
 
     result.ptr = dst.ptr;
-    result.is_new = (r->table != prev_table);
     /* The command scope opened by flecs_defer_cmd stays open until the caller
      * has written the value: it must call flecs_commands_end(world, stage)
      * before ecs_modified_id, as the C++ API does. Flushing before the write

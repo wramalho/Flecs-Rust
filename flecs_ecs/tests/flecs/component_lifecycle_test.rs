@@ -4195,3 +4195,90 @@ fn on_validate_hook_blocks_observer() {
     assert_eq!(validate_count.get(), 2);
     assert_eq!(observer_count.get(), 1);
 }
+
+/// Counts drops, and detects drops of memory that never held a value.
+mod tracked {
+    use core::cell::Cell;
+    use std::thread_local;
+
+    const MAGIC: u64 = 0x000A_11CE_5AFE;
+    thread_local! {
+        static LIVE: Cell<i32> = const { Cell::new(0) };
+    }
+
+    pub struct Tracked(u64);
+
+    impl Tracked {
+        pub fn new() -> Self {
+            LIVE.set(LIVE.get() + 1);
+            Self(MAGIC)
+        }
+        pub fn live() -> i32 {
+            LIVE.get()
+        }
+    }
+
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            assert_eq!(self.0, MAGIC, "dropped memory that holds no value");
+            self.0 = 0;
+            LIVE.set(LIVE.get() - 1);
+        }
+    }
+}
+
+/// `set` must only drop the previous value when there is one, for every storage.
+#[test]
+fn set_drops_previous_value_only() {
+    use tracked::Tracked;
+
+    #[derive(Component)]
+    struct Table(Tracked);
+    #[derive(Component)]
+    #[flecs(traits(Sparse))]
+    struct SparseStorage(Tracked);
+    #[derive(Component)]
+    #[flecs(traits(DontFragment))]
+    struct NonFragmenting(Tracked);
+
+    macro_rules! check {
+        ($ty:ident) => {{
+            let world = World::new();
+            let e = world.entity().set($ty(Tracked::new()));
+            assert_eq!(Tracked::live(), 1, "new");
+            e.set($ty(Tracked::new()));
+            assert_eq!(Tracked::live(), 1, "replaced");
+            e.remove($ty::id());
+            assert_eq!(Tracked::live(), 0, "removed");
+            e.set($ty(Tracked::new()));
+            assert_eq!(Tracked::live(), 1, "new again");
+
+            let e = world.entity();
+            world.defer(|stage| {
+                e.mut_current_stage(stage).set($ty(Tracked::new()));
+            });
+            assert_eq!(Tracked::live(), 2, "new, deferred");
+            world.defer(|stage| {
+                e.mut_current_stage(stage).set($ty(Tracked::new()));
+            });
+            assert_eq!(Tracked::live(), 2, "replaced, deferred");
+            drop(world);
+            assert_eq!(Tracked::live(), 0, "world dropped");
+        }};
+    }
+    check!(Table);
+    check!(SparseStorage);
+    check!(NonFragmenting);
+
+    // The same through a pair, which has an id that is looked up differently.
+    #[derive(Component)]
+    struct Target;
+    let world = World::new();
+    let e = world.entity();
+    for _ in 0..3 {
+        e.set_pair::<NonFragmenting, Target>(NonFragmenting(Tracked::new()));
+        assert_eq!(Tracked::live(), 1);
+    }
+    drop(world);
+    assert_eq!(Tracked::live(), 0);
+}
