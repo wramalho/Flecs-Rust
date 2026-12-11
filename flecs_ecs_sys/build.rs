@@ -111,6 +111,11 @@ fn generate_bindings(c_debug: bool, out_file: &str) {
         bindings = bindings.clang_arg("-DFLECS_SCRIPT_MATH");
     }
 
+    #[cfg(feature = "flecs_script_platform")]
+    {
+        bindings = bindings.clang_arg("-DFLECS_SCRIPT_PLATFORM");
+    }
+
     #[cfg(feature = "flecs_perf_trace")]
     {
         bindings = bindings.clang_arg("-DFLECS_PERF_TRACE");
@@ -129,6 +134,16 @@ fn generate_bindings(c_debug: bool, out_file: &str) {
     #[cfg(feature = "flecs_script_async")]
     {
         bindings = bindings.clang_arg("-DFLECS_SCRIPT_ASYNC");
+    }
+
+    #[cfg(feature = "flecs_script_input")]
+    {
+        bindings = bindings.clang_arg("-DFLECS_SCRIPT_INPUT");
+    }
+
+    #[cfg(feature = "flecs_script_shell")]
+    {
+        bindings = bindings.clang_arg("-DFLECS_SCRIPT_SHELL");
     }
 
     #[cfg(feature = "flecs_stats")]
@@ -302,6 +317,26 @@ fn main() {
 
         #[cfg(feature = "flecs_script_async")]
         build.define("FLECS_SCRIPT_ASYNC", None);
+
+        #[cfg(feature = "flecs_script_math")]
+        {
+            build.define("FLECS_SCRIPT_MATH", None);
+            let target = |name: &str| std::env::var(name).unwrap_or_default();
+            if target("CARGO_CFG_TARGET_FAMILY") == "unix"
+                && target("CARGO_CFG_TARGET_VENDOR") != "apple"
+            {
+                println!("cargo:rustc-link-lib=m");
+            }
+        }
+
+        #[cfg(feature = "flecs_script_platform")]
+        build.define("FLECS_SCRIPT_PLATFORM", None);
+
+        #[cfg(feature = "flecs_script_input")]
+        build.define("FLECS_SCRIPT_INPUT", None);
+
+        #[cfg(feature = "flecs_script_shell")]
+        build.define("FLECS_SCRIPT_SHELL", None);
 
         #[cfg(feature = "flecs_stats")]
         build.define("FLECS_STATS", None);

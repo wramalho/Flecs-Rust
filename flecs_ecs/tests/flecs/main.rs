@@ -52,7 +52,13 @@ mod rust_trait_test;
 mod safety;
 #[cfg(feature = "flecs_script_async")]
 mod script_async_test;
+mod script_examples_test;
 mod script_function_test;
+#[cfg(feature = "flecs_script_input")]
+mod script_input_test;
+#[cfg(feature = "flecs_script_shell")]
+mod script_shell_test;
+mod script_variables_test;
 mod singleton_test;
 mod soundness_test;
 #[cfg(feature = "flecs_safety_locks")]

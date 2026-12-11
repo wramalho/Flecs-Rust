@@ -50,15 +50,24 @@
 //! - [Flecs Script Tutorial](https://www.flecs.dev/flecs/flecsscripttutorial.html)
 
 mod function;
+#[cfg(any(feature = "flecs_script_math", feature = "flecs_script_platform"))]
+mod modules;
 mod script_builder;
 mod script_entity_view;
 mod unmanaged_script;
+mod variables;
 mod world;
 
 #[cfg(feature = "flecs_script_async")]
 mod async_fn;
+#[cfg(feature = "flecs_script_input")]
+mod input;
+#[cfg(feature = "flecs_script_shell")]
+mod shell;
 
 pub use function::*;
+#[cfg(any(feature = "flecs_script_math", feature = "flecs_script_platform"))]
+pub use modules::*;
 pub use script_builder::*;
 pub use script_entity_view::*;
 pub use unmanaged_script::*;
@@ -67,11 +76,70 @@ pub use unmanaged_script::*;
 pub(crate) use async_fn::install_progress_tasks_system;
 #[cfg(feature = "flecs_script_async")]
 pub use async_fn::*;
+#[cfg(feature = "flecs_script_input")]
+pub use input::*;
+#[cfg(feature = "flecs_script_shell")]
+pub use shell::*;
 
 #[cfg(feature = "std")]
 extern crate std;
 
 extern crate alloc;
+
+/// Panics unless `world` is the world itself and can be modified: `operation`
+/// runs scripts or changes state that is not staged.
+pub(crate) fn assert_main_world(world: &crate::core::World, operation: &str) {
+    assert!(
+        !world.is_stage() && !world.is_readonly(),
+        "{operation} can't be called on a stage or in a system"
+    );
+}
+
+/// Imports the script modules that are enabled, when a world is created.
+///
+/// The ids of their components are process-global variables in C, so they must be the
+/// same in every world. That only holds when they are created before any component of
+/// the application.
+pub(crate) fn import_default_modules(world: *mut crate::sys::ecs_world_t) {
+    let _ = world;
+    // SAFETY: the caller passes a valid world.
+    #[cfg(feature = "flecs_script_input")]
+    unsafe {
+        crate::sys::ecs_import_c(
+            world,
+            Some(crate::sys::FlecsScriptInputImport),
+            c"FlecsScriptInput".as_ptr(),
+        );
+    }
+    // SAFETY: see above.
+    #[cfg(feature = "flecs_script_shell")]
+    unsafe {
+        crate::sys::ecs_import_c(
+            world,
+            Some(crate::sys::FlecsScriptShellImport),
+            c"FlecsScriptShell".as_ptr(),
+        );
+    }
+}
+
+/// Panics if `module` is not imported, which is the case in a [`World::new_mini`] world.
+///
+/// [`World::new_mini`]: crate::core::World::new_mini
+#[cfg(any(feature = "flecs_script_input", feature = "flecs_script_shell"))]
+pub(crate) fn assert_module(world: &crate::core::World, module: &core::ffi::CStr) {
+    // SAFETY: the world is valid and the path is null-terminated.
+    let id = unsafe {
+        crate::sys::ecs_lookup_path_w_sep(
+            world.ptr_mut(),
+            0,
+            module.as_ptr(),
+            c".".as_ptr(),
+            core::ptr::null(),
+            false,
+        )
+    };
+    assert!(id != 0, "module {module:?} is not imported in this world");
+}
 
 /// Held around every call that parses or evaluates a script.
 ///
