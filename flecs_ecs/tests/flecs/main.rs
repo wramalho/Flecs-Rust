@@ -63,6 +63,7 @@ mod script_method_test;
 #[cfg(feature = "flecs_script_shell")]
 mod script_shell_test;
 mod script_variables_test;
+mod set_on_add_value_test;
 mod singleton_test;
 mod soundness_test;
 #[cfg(feature = "flecs_safety_locks")]

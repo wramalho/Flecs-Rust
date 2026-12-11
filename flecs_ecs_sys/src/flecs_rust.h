@@ -3,7 +3,9 @@
 typedef struct ecs_rust_set_t {
     void *ptr;
     bool call_modified;
-    bool is_new;
+    /* The value was moved into the component, which owns it now: the caller
+     * must forget its value. Otherwise ptr is a valid value to replace. */
+    bool value_moved;
     /* Non-NULL when not deferred: call flecs_commands_end(world, stage)
      * after writing *ptr and before ecs_modified_id. */
     ecs_world_t *world;

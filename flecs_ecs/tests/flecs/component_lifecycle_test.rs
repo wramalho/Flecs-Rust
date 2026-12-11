@@ -1231,18 +1231,28 @@ fn set_pod_singleton() {
         .component::<&PodDefaultCloneDrop>()
         .add_trait::<flecs::Singleton>();
 
+    // Debug builds of Flecs add an OnAdd observer that checks where a singleton
+    // is added. Since an OnAdd observer sees the component while it is added,
+    // set() default constructs it first, as C++ set() does: one more value is
+    // made and dropped.
+    let checked = world
+        .component::<PodDefaultCloneDrop>()
+        .try_lookup("debug_only_SingletonInvariantCheck")
+        .is_some();
+    let extra = i32::from(checked);
+
     world.set(PodDefaultCloneDrop::new(3));
-    test_pod_ctor(1);
+    test_pod_ctor(1 + extra);
     test_pod_clone(0);
-    test_pod_drop(0);
+    test_pod_drop(extra);
 
     world.get::<&PodDefaultCloneDrop>(|pod| {
         assert_eq!(pod.value, 3);
     });
 
-    test_pod_ctor(1);
+    test_pod_ctor(1 + extra);
     test_pod_clone(0);
-    test_pod_drop(0);
+    test_pod_drop(extra);
 }
 
 #[test]
