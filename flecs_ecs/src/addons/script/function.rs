@@ -29,6 +29,19 @@ mod private {
     impl Sealed for u64 {}
     impl Sealed for f32 {}
     impl Sealed for f64 {}
+
+    /// Seals [`ScriptArgs`](super::ScriptArgs): its `values` hands raw
+    /// pointers to C, so only the crate's checked impls (`()` and tuples of
+    /// [`ScriptValue`](super::ScriptValue)) may exist.
+    pub trait SealedArgs {}
+    impl SealedArgs for () {}
+    impl<A: super::ScriptValue> SealedArgs for (A,) {}
+    impl<A: super::ScriptValue, B: super::ScriptValue> SealedArgs for (A, B) {}
+    impl<A: super::ScriptValue, B: super::ScriptValue, C: super::ScriptValue> SealedArgs for (A, B, C) {}
+    impl<A: super::ScriptValue, B: super::ScriptValue, C: super::ScriptValue, D: super::ScriptValue>
+        SealedArgs for (A, B, C, D)
+    {
+    }
 }
 
 /// A value type that can be passed to, and returned from, a script function
@@ -89,8 +102,9 @@ impl_script_value!(f64, ECS_F64_T);
 /// An argument list for a script function registered with
 /// [`World::script_function`].
 ///
-/// Implemented for tuples of one to four [`ScriptValue`] types.
-pub trait ScriptArgs: Sized {
+/// Implemented for `()` and tuples of one to four [`ScriptValue`] types. The
+/// trait is sealed, so it cannot be implemented outside this crate.
+pub trait ScriptArgs: Sized + private::SealedArgs {
     /// The number of arguments in this list.
     #[doc(hidden)]
     const LEN: usize;
@@ -111,6 +125,29 @@ pub trait ScriptArgs: Sized {
     #[doc(hidden)]
     unsafe fn decode(argv: *const sys::ecs_value_t, argc: i32)
     -> Result<Self, ScriptFunctionError>;
+
+    /// Writes one value per argument into the first [`Self::LEN`] entries of
+    /// `out`, pointing into `self`, for calling a function from Rust.
+    #[doc(hidden)]
+    fn values(&self, out: &mut [sys::ecs_value_t]);
+}
+
+impl ScriptArgs for () {
+    const LEN: usize = 0;
+
+    fn fill_types(_params: &mut [sys::ecs_script_parameter_t]) {}
+
+    unsafe fn decode(
+        _argv: *const sys::ecs_value_t,
+        argc: i32,
+    ) -> Result<Self, ScriptFunctionError> {
+        if argc != 0 {
+            return Err(ScriptFunctionError::ArgCount);
+        }
+        Ok(())
+    }
+
+    fn values(&self, _out: &mut [sys::ecs_value_t]) {}
 }
 
 /// Internal error returned by [`ScriptArgs::decode`] when the arguments passed
@@ -174,6 +211,20 @@ macro_rules! impl_script_args {
                     let arg = unsafe { &*argv.offset(i) };
                     unsafe { <$t as ScriptValue>::read(arg.ptr) }
                 },)+))
+            }
+
+            #[allow(non_snake_case)]
+            fn values(&self, out: &mut [sys::ecs_value_t]) {
+                let ($($t,)+) = self;
+                let mut i = 0usize;
+                $(
+                    out[i] = sys::ecs_value_t {
+                        type_: <$t as ScriptValue>::TYPE_ID,
+                        ptr: ($t as *const $t).cast_mut().cast(),
+                    };
+                    i += 1;
+                )+
+                let _ = i;
             }
         }
     };

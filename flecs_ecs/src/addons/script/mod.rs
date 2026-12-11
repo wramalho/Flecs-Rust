@@ -50,6 +50,7 @@
 //! - [Flecs Script Tutorial](https://www.flecs.dev/flecs/flecsscripttutorial.html)
 
 mod function;
+mod method;
 #[cfg(any(feature = "flecs_script_math", feature = "flecs_script_platform"))]
 mod modules;
 mod script_builder;

@@ -56,6 +56,7 @@ mod script_examples_test;
 mod script_function_test;
 #[cfg(feature = "flecs_script_input")]
 mod script_input_test;
+mod script_method_test;
 #[cfg(feature = "flecs_script_shell")]
 mod script_shell_test;
 mod script_variables_test;

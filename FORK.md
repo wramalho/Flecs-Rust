@@ -88,6 +88,12 @@ see the component; otherwise it moves the value in without constructing. An
   it unresolved rejects it, so the awaiting task fails instead of hanging.
 - `script.task(entity)` runs a parsed script that uses `await`; `async { … }` blocks are
   resumed by `world.progress()`, or by `world.progress_script_tasks()` without a pipeline.
+- `world.script_method::<Vec2, (), f64, _>("length", |p, ()| p.x.hypot(p.y))`: methods on a
+  component type, called from scripts as `p.length()`. The type needs `#[flecs(meta)]`
+  and `Clone`, because scripts copy const values.
+- `world.call_script_function(func, (1.0, 2.0))` and `world.call_script_method(method,
+  &mut instance, args)` call functions and methods from Rust. They return `None` when the
+  arguments or the return type do not match the function, since Flecs would abort.
 - `promise.reject_with(error_entity, msg)` raises an error scripts can `catch(Error)`.
 - Global variables: `script_const_var`, `script_mut_var`, `set_script_mut_var` and the
   getters, for numbers, `bool` and `String`.
@@ -122,8 +128,7 @@ Other 4.2 changes, following upstream:
 
 ## Flecs 4.2 C API without a Rust wrapper
 
-Use `flecs_ecs::sys` for these: script methods (`ecs_method_init`, `ecs_async_method_init`)
-and calling functions from Rust (`ecs_function_call`), script edits (`ecs_script_edits_*`,
+Use `flecs_ecs::sys` for these: async script methods (`ecs_async_method_init`), script edits (`ecs_script_edits_*`,
 `ecs_script_undo`, `ecs_script_entity_source`), `ecs_script_template_update`,
 `ecs_type_to_script`, shell resources, `ecs_insert_w_values`, `ecs_ref_from_ptr`,
 `ecs_new_from_range`. Global script variables of component types are only accessible
