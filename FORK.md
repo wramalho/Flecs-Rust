@@ -1,7 +1,9 @@
 # Flecs 4.2 fork of Flecs-Rust
 
 Base: `Indra-db/Flecs-Rust@bf956db9` (Flecs core `6e4cd338a`), upgraded to Flecs **v4.2.0**.
-Maintained at `wramalho/Flecs-Rust` until upstream Flecs-Rust ships 4.2 support.
+Maintained at `wramalho/Flecs-Rust` for good: it is notatree-uo's binding, not a stopgap
+until upstream Flecs-Rust ships 4.2 (notatree-uo RFC-0034). It takes Flecs releases and
+upstream Flecs-Rust changes into itself.
 
 The Rust API follows Flecs 4.2's model instead of emulating 4.1: **operations on
 the world execute immediately; operations on a stage are queued.** Safety comes
