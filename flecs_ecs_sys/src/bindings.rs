@@ -2350,6 +2350,8 @@ pub struct ecs_query_iter_t {
     #[doc = "Indices into tables and all_tables."]
     pub all_cur: i32,
     pub iter_single_group: bool,
+    #[doc = "Component records, indexed by field."]
+    pub cr_cache: *mut *mut ecs_component_record_t,
     #[doc = "Uncached trivial iterator state."]
     pub trivial: ecs_query_trivial_ctx_t,
 }

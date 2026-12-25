@@ -44,7 +44,12 @@ Flecs $(cat flecs_ecs_sys/patches/FLECS_VERSION)  (distr/flecs.{c,h})
     uninitialized memory. The deferred flush does the same for `EcsCmdEmplace`;
   - the batched deferred flush moves a queued value into a default constructed
     component with `move_dtor` when the type has no `move` hook (Rust types),
-    instead of a byte copy that leaked the default value.
+    instead of a byte copy that leaked the default value;
+  - the component records an iterator finds live with the iterator (`cr_cache`), not
+    with the query. Flecs 4.2.0 kept them in the query after they were freed, so a
+    query with a variable target could miss the pairs of an entity whose id was
+    recycled. Backport from Flecs after 4.2.0: drop it when moving to a release that
+    has it.
 
 `flecs_rust.{c,h}` (binding shims, not part of Flecs) are edited directly:
 `ecs_record_find`, `flecs_components_get_any`, `iter_world`,
@@ -159,7 +164,7 @@ builds.
 
 ## Status and testing
 
-`cargo test --workspace`: all pass (2285 integration, 331 doctests). The
+`cargo test --workspace`: all pass (2286 integration, 331 doctests). The
 `compile_fail` stderr snapshots include std source snippets that rustc prints
 only with the `rust-src` component, which CI installs. A toolchain without it
 (nix's rustc) mismatches on exactly those lines; the native branch matches the
