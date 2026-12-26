@@ -1960,9 +1960,6 @@ struct ecs_query_impl_t {
     /* Query cache */
     struct ecs_query_cache_t *cache; /* Cache, if query contains cached terms */
 
-    /* Component record cache */
-    ecs_component_record_t **cr_cache;
-
     /* User context */
     ecs_ctx_free_t ctx_free;         /* Callback to free ctx */
     ecs_ctx_free_t binding_ctx_free; /* Callback to free binding_ctx */
@@ -13362,9 +13359,17 @@ static ecs_component_record_t* flecs_field_cr(
     ecs_component_record_t *cr = NULL;
     const ecs_table_record_t *tr = it->trs[index];
     if (!tr) {
-        const ecs_query_t *q = it->query;
-        if (q) {
-            ecs_component_record_t **cr_cache = flecs_query_impl(q)->cr_cache;
+        const ecs_iter_t *query_it = it;
+        while (query_it->chain_it) {
+            query_it = query_it->chain_it;
+        }
+
+        ecs_component_record_t **cr_cache = NULL;
+        if (query_it->next == ecs_query_next && query_it->query == it->query) {
+            cr_cache = query_it->priv_.iter.query.cr_cache;
+        }
+
+        if (cr_cache) {
             cr = cr_cache[index];
             if (!cr || cr->id != it->ids[index]) {
                 cr = cr_cache[index] = flecs_components_get(
@@ -35558,8 +35563,6 @@ void flecs_query_copy_arrays(
     q->terms = flecs_dup_n(a, ecs_term_t, q->term_count, q->terms);
     q->sizes = flecs_dup_n(a, ecs_size_t, q->term_count, q->sizes);
     q->ids = flecs_dup_n(a, ecs_id_t, q->term_count, q->ids);
-    flecs_query_impl(q)->cr_cache = q->field_count
-        ? flecs_calloc_n(a, ecs_component_record_t*, q->field_count) : NULL;
 }
 
 static void flecs_query_free_arrays(
@@ -35569,7 +35572,6 @@ static void flecs_query_free_arrays(
     flecs_free_n(a, ecs_term_t, q->term_count, q->terms);
     flecs_free_n(a, ecs_size_t, q->term_count, q->sizes);
     flecs_free_n(a, ecs_id_t, q->term_count, q->ids);
-    flecs_free_n(a, ecs_component_record_t*, q->field_count, flecs_query_impl(q)->cr_cache);
 }
 
 static void flecs_query_fini(
@@ -74569,11 +74571,6 @@ void ecs_query_memory_get(
     result->bytes_terms += term_count * ECS_SIZEOF(ecs_size_t);
     result->bytes_terms += term_count * ECS_SIZEOF(ecs_id_t);
 
-    if (impl->cr_cache) {
-        result->bytes_misc +=
-            field_count * ECS_SIZEOF(ecs_component_record_t*);
-    }
-
 #ifdef FLECS_QUERY_PLANS
     if (impl->ops) {
         result->bytes_plan +=
@@ -83804,7 +83801,7 @@ bool flecs_query_with(
             if (!cr || cr->id != id) {
                 int8_t field_index = op->field_index;
                 if (field_index != -1) {
-                    ecs_component_record_t **cr_cache = ctx->query->cr_cache;
+                    ecs_component_record_t **cr_cache = ctx->qit->cr_cache;
                     cr = cr_cache[field_index];
                     if (!cr || cr->id != id) {
                         cr = cr_cache[field_index] =
@@ -85760,6 +85757,8 @@ typedef struct ecs_query_iter_layout_t {
     ecs_size_t written_size;
     ecs_size_t vars_size;
     ecs_size_t fields_size;
+    ecs_size_t cr_cache_offset;
+    ecs_size_t cr_cache_size;
     ecs_size_t op_ctx_offset;
     ecs_size_t op_ctx_size;
     ecs_size_t total;
@@ -85793,8 +85792,15 @@ static void flecs_query_iter_layout(
     l->fields_size = (ECS_SIZEOF(ecs_id_t) + ECS_SIZEOF(ecs_entity_t) +
         ECS_SIZEOF(ecs_table_record_t*)) * field_count;
     ecs_size_t cols_size = ECS_SIZEOF(int16_t) * field_count;
-    l->op_ctx_offset = ECS_ALIGN(l->written_size + l->vars_size +
-        l->fields_size + cols_size, ECS_ALIGNOF(ecs_query_op_ctx_t));
+    /* [flecs-rust] The component records found by an iterator live with it, not
+     * with the query: a record is freed when its id is deleted, and a recycled
+     * entity makes the same pair id again, so a query that kept the pointer
+     * could not tell that it dangled. Backport of what Flecs does after 4.2.0. */
+    l->cr_cache_offset = ECS_ALIGN(l->written_size + l->vars_size +
+        l->fields_size + cols_size, ECS_ALIGNOF(ecs_component_record_t*));
+    l->cr_cache_size = ECS_SIZEOF(ecs_component_record_t*) * q->field_count;
+    l->op_ctx_offset = ECS_ALIGN(l->cr_cache_offset + l->cr_cache_size,
+        ECS_ALIGNOF(ecs_query_op_ctx_t));
     l->op_ctx_size = op_ctx ? ECS_SIZEOF(ecs_query_op_ctx_t) * op_count : 0;
     l->total = l->op_ctx_offset + l->op_ctx_size;
     l->op_ctx_split = false;
@@ -85851,6 +85857,12 @@ static void flecs_query_iter_alloc(
             columns[i] = -1;
         }
         it->columns = columns;
+    }
+
+    if (l.cr_cache_size) {
+        qit->cr_cache = (ecs_component_record_t**)(void*)(
+            buf + l.cr_cache_offset);
+        ecs_os_memset(qit->cr_cache, 0, l.cr_cache_size);
     }
 
     if (l.op_ctx) {
@@ -86265,6 +86277,10 @@ ecs_iter_t flecs_query_iter(
 #else
     flecs_iter_init(it.stage, &it, true);
 #endif
+    if (q->field_count) {
+        qit->cr_cache = flecs_iter_calloc_n(
+            &it, ecs_component_record_t*, q->field_count);
+    }
 #endif
 
 #ifdef FLECS_QUERY_PLANS
@@ -89489,7 +89505,7 @@ bool flecs_query_up_init(
     ecs_component_record_t *cr_with = NULL;
     int8_t field_index = op->field_index;
     if (field_index != -1) {
-        ecs_component_record_t **cr_cache = ctx->query->cr_cache;
+        ecs_component_record_t **cr_cache = ctx->qit->cr_cache;
         cr_with = cr_cache[field_index];
         if (!cr_with || cr_with->id != with) {
             cr_with = cr_cache[field_index] =
@@ -91144,7 +91160,7 @@ static bool flecs_query_trivial_search_init(
                 continue;
             }
 
-            cr = flecs_query_impl(query)->cr_cache[t] = flecs_components_get(
+            cr = ctx->qit->cr_cache[t] = flecs_components_get(
                 ctx->world, query->terms[t].id);
             if (!cr) {
                 return false;
@@ -91170,7 +91186,7 @@ bool flecs_query_is_trivial_search(
     }
 
     uint64_t q_filter = q->bloom_filter;
-    ecs_component_record_t **cr_cache = query->cr_cache;
+    ecs_component_record_t **cr_cache = ctx->qit->cr_cache;
 
 next:
     {
@@ -91326,7 +91342,7 @@ bool flecs_query_trivial_search(
                 continue;
             }
 
-            ecs_component_record_t *cr = query->cr_cache[t];
+            ecs_component_record_t *cr = ctx->qit->cr_cache[t];
             ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
 
             const ecs_table_cache_elem_t *elem_with = flecs_table_cache_get_elem(

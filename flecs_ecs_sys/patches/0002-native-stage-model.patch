@@ -15,6 +15,14 @@
  
  ////////////////////////////////////////////////////////////////////////////////
  //// Convenience macros for ctor, dtor, move, and copy
+@@ -5014,6 +5010,7 @@
+     int32_t cur, all_cur;                     /* Indices into tables and all_tables. */
+     bool iter_single_group;
+ #endif
++    ecs_component_record_t **cr_cache;        /* Component records, indexed by field. */
+     ecs_query_trivial_ctx_t trivial;           /* Uncached trivial iterator state. */
+ } ecs_query_iter_t;
+ 
 --- a/flecs_ecs_sys/src/flecs.c
 +++ b/flecs_ecs_sys/src/flecs.c
 @@ -1311,6 +1311,16 @@
@@ -34,7 +42,17 @@
  void flecs_component_sparse_remove(
      ecs_world_t *world,
      ecs_component_record_t *cr,
-@@ -4176,6 +4186,14 @@
+@@ -1950,9 +1960,6 @@
+     /* Query cache */
+     struct ecs_query_cache_t *cache; /* Cache, if query contains cached terms */
+ 
+-    /* Component record cache */
+-    ecs_component_record_t **cr_cache;
+-
+     /* User context */
+     ecs_ctx_free_t ctx_free;         /* Callback to free ctx */
+     ecs_ctx_free_t binding_ctx_free; /* Callback to free binding_ctx */
+@@ -4176,6 +4183,14 @@
      /* Array for checking if components can be set trivially */
      ecs_flags8_t non_trivial_set[FLECS_HI_COMPONENT_ID];
  
@@ -49,7 +67,7 @@
      /* --  Data storage -- */
      ecs_store_t store;
  
-@@ -5864,6 +5882,14 @@
+@@ -5864,6 +5879,14 @@
      if (deferred) {
          return true;
      }
@@ -64,7 +82,7 @@
      flecs_check_exclusive_world_access_write(stage->world);
      flecs_commands_begin(stage->world, stage);
      return false;
-@@ -6956,9 +6982,19 @@
+@@ -6956,9 +6979,19 @@
  
                      bool move_hook = ti->hooks.move != NULL;
                      ECS_TABLE_LOCK(world, r->table);
@@ -87,7 +105,7 @@
                      }
                      ECS_TABLE_UNLOCK(world, r->table);
  
-@@ -7170,9 +7206,40 @@
+@@ -7170,9 +7203,40 @@
              break;
          case EcsCmdEmplace:
              {
@@ -128,7 +146,7 @@
                  if (!is_new) {
                      kind = EcsCmdEnsure;
                  }
-@@ -7180,7 +7247,6 @@
+@@ -7180,7 +7244,6 @@
              flecs_set_id_move(world, e,
                  cmd->id, flecs_itosize(cmd->is._1.size),
                  cmd->is._1.value, kind);
@@ -136,7 +154,7 @@
              break;
          case EcsCmdEnsure:
          case EcsCmdEnsureDontFragment:
-@@ -10079,6 +10145,7 @@
+@@ -10079,6 +10142,7 @@
      ecs_id_t component)
  {
      ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
@@ -144,7 +162,7 @@
      flecs_poly_assert(world, ecs_world_t);
      flecs_assert_entity_valid(world, entity, "get");
      ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
-@@ -10196,6 +10263,7 @@
+@@ -10196,6 +10260,7 @@
      ecs_id_t component)
  {
      ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
@@ -152,7 +170,7 @@
      flecs_poly_assert(world, ecs_world_t);
      ecs_assert(r != NULL, ECS_INVALID_PARAMETER, NULL);
      ecs_check(ecs_id_is_valid(world, component), ECS_INVALID_PARAMETER, NULL);
-@@ -10313,7 +10381,10 @@
+@@ -10313,7 +10378,10 @@
      ecs_check(world != NULL, ECS_INVALID_PARAMETER, NULL);
      flecs_assert_entity_valid(world, entity, "emplace");
      flecs_assert_component_valid(world, entity, component, "emplace");
@@ -164,7 +182,45 @@
          ECS_INVALID_PARAMETER,
          "cannot call emplace() for component '%s' which has an on_replace hook "
          "(use set()/entity::replace())",
-@@ -41519,6 +41590,25 @@
+@@ -13291,9 +13359,17 @@
+     ecs_component_record_t *cr = NULL;
+     const ecs_table_record_t *tr = it->trs[index];
+     if (!tr) {
+-        const ecs_query_t *q = it->query;
+-        if (q) {
+-            ecs_component_record_t **cr_cache = flecs_query_impl(q)->cr_cache;
++        const ecs_iter_t *query_it = it;
++        while (query_it->chain_it) {
++            query_it = query_it->chain_it;
++        }
++
++        ecs_component_record_t **cr_cache = NULL;
++        if (query_it->next == ecs_query_next && query_it->query == it->query) {
++            cr_cache = query_it->priv_.iter.query.cr_cache;
++        }
++
++        if (cr_cache) {
+             cr = cr_cache[index];
+             if (!cr || cr->id != it->ids[index]) {
+                 cr = cr_cache[index] = flecs_components_get(
+@@ -35487,8 +35563,6 @@
+     q->terms = flecs_dup_n(a, ecs_term_t, q->term_count, q->terms);
+     q->sizes = flecs_dup_n(a, ecs_size_t, q->term_count, q->sizes);
+     q->ids = flecs_dup_n(a, ecs_id_t, q->term_count, q->ids);
+-    flecs_query_impl(q)->cr_cache = q->field_count
+-        ? flecs_calloc_n(a, ecs_component_record_t*, q->field_count) : NULL;
+ }
+ 
+ static void flecs_query_free_arrays(
+@@ -35498,7 +35572,6 @@
+     flecs_free_n(a, ecs_term_t, q->term_count, q->terms);
+     flecs_free_n(a, ecs_size_t, q->term_count, q->sizes);
+     flecs_free_n(a, ecs_id_t, q->term_count, q->ids);
+-    flecs_free_n(a, ecs_component_record_t*, q->field_count, flecs_query_impl(q)->cr_cache);
+ }
+ 
+ static void flecs_query_fini(
+@@ -41519,6 +41592,25 @@
      return ptr;
  }
  
@@ -190,7 +246,7 @@
  void* flecs_component_sparse_emplace(
      ecs_world_t *world,
      ecs_component_record_t *cr,
-@@ -41539,6 +41629,8 @@
+@@ -41539,6 +41631,8 @@
          return ptr;
      }
  
@@ -199,7 +255,7 @@
      ecs_iter_action_t on_add = ti->hooks.on_add;
      if (!on_add) {
          return ptr;
-@@ -42672,6 +42764,15 @@
+@@ -42672,6 +42766,15 @@
  #define FLECS_LOCKED_STORAGE_MSG(operation) \
      "a " #operation " failed because the table is locked, to defer pass a stage to the operation instead of a world"
  
@@ -215,7 +271,7 @@
  /* Cleanup table storage */
  static void flecs_table_fini_data(
      ecs_world_t *world,
-@@ -42679,8 +42780,7 @@
+@@ -42679,8 +42782,7 @@
      bool do_on_remove,
      bool deallocate)
  {
@@ -225,7 +281,7 @@
  
      if (do_on_remove) {
          flecs_table_notify_on_remove(world, table);        
-@@ -42817,7 +42917,7 @@
+@@ -42817,7 +42919,7 @@
      flecs_increment_table_version(world, table);
  
      bool is_root = table == &world->store.root;
@@ -234,7 +290,7 @@
      ecs_assert((world->flags & EcsWorldFini) || !table->keep, ECS_INVALID_OPERATION, 
          "cannot delete table (still in use): '[%s]'",
          flecs_errstr(ecs_table_str(world, table)));
-@@ -42898,8 +42998,7 @@
+@@ -42898,8 +43000,7 @@
      ecs_world_t *world,
      ecs_table_t *table)
  {
@@ -244,7 +300,7 @@
      flecs_table_clear_edges(world, table);
  }
  
-@@ -43069,8 +43168,7 @@
+@@ -43069,8 +43170,7 @@
      bool construct,
      bool on_add)
  {
@@ -254,7 +310,7 @@
      flecs_table_check_sanity(table);
  
      int32_t count = table->data.count;
-@@ -43201,8 +43299,7 @@
+@@ -43201,8 +43301,7 @@
  {
      ecs_assert(world != NULL, ECS_INTERNAL_ERROR, NULL);
      ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
@@ -264,7 +320,7 @@
  
      flecs_table_check_sanity(table);
  
-@@ -43356,6 +43453,25 @@
+@@ -43356,6 +43455,25 @@
      }
  }
  
@@ -290,7 +346,7 @@
  /* Move entity from src to dst table */
  void flecs_table_move(
      ecs_world_t *world,
-@@ -43369,8 +43485,8 @@
+@@ -43369,8 +43487,8 @@
  {
      ecs_assert(dst_table != NULL, ECS_INTERNAL_ERROR, NULL);
      ecs_assert(src_table != NULL, ECS_INTERNAL_ERROR, NULL);
@@ -301,7 +357,7 @@
  
      ecs_assert(src_index >= 0, ECS_INTERNAL_ERROR, NULL);
      ecs_assert(dst_index >= 0, ECS_INTERNAL_ERROR, NULL);
-@@ -43380,6 +43496,17 @@
+@@ -43380,6 +43498,17 @@
  
      if (!((dst_table->flags | src_table->flags) & (EcsTableIsComplex|EcsTableHasIsA))) {
          flecs_table_fast_move(dst_table, dst_index, src_table, src_index);
@@ -319,7 +375,7 @@
          flecs_table_check_sanity(dst_table);
          flecs_table_check_sanity(src_table);
          return;
-@@ -43430,6 +43557,8 @@
+@@ -43430,6 +43559,8 @@
              }
          } else {
              if (dst_id < src_id) {
@@ -328,7 +384,7 @@
                  flecs_table_invoke_add_hooks(world, dst_table,
                      i_new, &dst_entity, dst_index, 1, dst_id != emplace_id);
              } else {
-@@ -43444,6 +43573,8 @@
+@@ -43444,6 +43575,8 @@
      }
  
      for (; (i_new < dst_column_count); i_new ++) {
@@ -337,7 +393,7 @@
          flecs_table_invoke_add_hooks(world, dst_table, i_new,
              &dst_entity, dst_index, 1,
              flecs_column_id(dst_table, i_new) != emplace_id);
-@@ -43470,8 +43601,7 @@
+@@ -43470,8 +43603,7 @@
      int32_t to_add,
      const ecs_entity_t *ids)
  {
@@ -347,7 +403,7 @@
  
      /* Update entity index before calling hooks. */
      int32_t i;
-@@ -43495,8 +43625,7 @@
+@@ -43495,8 +43627,7 @@
      ecs_table_t *table)
  {
      ecs_assert(table != NULL, ECS_INTERNAL_ERROR, NULL);
@@ -357,7 +413,7 @@
      (void)world;
  
      flecs_table_check_sanity(table);
-@@ -43562,8 +43691,7 @@
+@@ -43562,8 +43693,7 @@
  {    
      (void)world;
  
@@ -367,7 +423,7 @@
      ecs_assert(row_1 >= 0, ECS_INTERNAL_ERROR, NULL);
      ecs_assert(row_2 >= 0, ECS_INTERNAL_ERROR, NULL);
  
-@@ -43648,10 +43776,8 @@
+@@ -43648,10 +43778,8 @@
      ecs_table_t *dst_table,
      ecs_table_t *src_table)
  {
@@ -380,7 +436,7 @@
      flecs_table_check_sanity(src_table);
      flecs_table_check_sanity(dst_table);
  
-@@ -51036,6 +51162,10 @@
+@@ -51036,6 +51164,10 @@
  
  struct ecs_script_future_t {
      ecs_entity_t type;
@@ -391,7 +447,115 @@
      ecs_value_t value;
      char *error;
      ecs_entity_t error_id;
-@@ -93774,6 +93904,9 @@
+@@ -74439,11 +74571,6 @@
+     result->bytes_terms += term_count * ECS_SIZEOF(ecs_size_t);
+     result->bytes_terms += term_count * ECS_SIZEOF(ecs_id_t);
+ 
+-    if (impl->cr_cache) {
+-        result->bytes_misc +=
+-            field_count * ECS_SIZEOF(ecs_component_record_t*);
+-    }
+-
+ #ifdef FLECS_QUERY_PLANS
+     if (impl->ops) {
+         result->bytes_plan +=
+@@ -83674,7 +83801,7 @@
+             if (!cr || cr->id != id) {
+                 int8_t field_index = op->field_index;
+                 if (field_index != -1) {
+-                    ecs_component_record_t **cr_cache = ctx->query->cr_cache;
++                    ecs_component_record_t **cr_cache = ctx->qit->cr_cache;
+                     cr = cr_cache[field_index];
+                     if (!cr || cr->id != id) {
+                         cr = cr_cache[field_index] =
+@@ -85630,6 +85757,8 @@
+     ecs_size_t written_size;
+     ecs_size_t vars_size;
+     ecs_size_t fields_size;
++    ecs_size_t cr_cache_offset;
++    ecs_size_t cr_cache_size;
+     ecs_size_t op_ctx_offset;
+     ecs_size_t op_ctx_size;
+     ecs_size_t total;
+@@ -85663,8 +85792,15 @@
+     l->fields_size = (ECS_SIZEOF(ecs_id_t) + ECS_SIZEOF(ecs_entity_t) +
+         ECS_SIZEOF(ecs_table_record_t*)) * field_count;
+     ecs_size_t cols_size = ECS_SIZEOF(int16_t) * field_count;
+-    l->op_ctx_offset = ECS_ALIGN(l->written_size + l->vars_size +
+-        l->fields_size + cols_size, ECS_ALIGNOF(ecs_query_op_ctx_t));
++    /* [flecs-rust] The component records found by an iterator live with it, not
++     * with the query: a record is freed when its id is deleted, and a recycled
++     * entity makes the same pair id again, so a query that kept the pointer
++     * could not tell that it dangled. Backport of what Flecs does after 4.2.0. */
++    l->cr_cache_offset = ECS_ALIGN(l->written_size + l->vars_size +
++        l->fields_size + cols_size, ECS_ALIGNOF(ecs_component_record_t*));
++    l->cr_cache_size = ECS_SIZEOF(ecs_component_record_t*) * q->field_count;
++    l->op_ctx_offset = ECS_ALIGN(l->cr_cache_offset + l->cr_cache_size,
++        ECS_ALIGNOF(ecs_query_op_ctx_t));
+     l->op_ctx_size = op_ctx ? ECS_SIZEOF(ecs_query_op_ctx_t) * op_count : 0;
+     l->total = l->op_ctx_offset + l->op_ctx_size;
+     l->op_ctx_split = false;
+@@ -85723,6 +85859,12 @@
+         it->columns = columns;
+     }
+ 
++    if (l.cr_cache_size) {
++        qit->cr_cache = (ecs_component_record_t**)(void*)(
++            buf + l.cr_cache_offset);
++        ecs_os_memset(qit->cr_cache, 0, l.cr_cache_size);
++    }
++
+     if (l.op_ctx) {
+         ecs_query_op_ctx_t *op_ctx;
+         if (l.op_ctx_split) {
+@@ -86135,6 +86277,10 @@
+ #else
+     flecs_iter_init(it.stage, &it, true);
+ #endif
++    if (q->field_count) {
++        qit->cr_cache = flecs_iter_calloc_n(
++            &it, ecs_component_record_t*, q->field_count);
++    }
+ #endif
+ 
+ #ifdef FLECS_QUERY_PLANS
+@@ -89359,7 +89505,7 @@
+     ecs_component_record_t *cr_with = NULL;
+     int8_t field_index = op->field_index;
+     if (field_index != -1) {
+-        ecs_component_record_t **cr_cache = ctx->query->cr_cache;
++        ecs_component_record_t **cr_cache = ctx->qit->cr_cache;
+         cr_with = cr_cache[field_index];
+         if (!cr_with || cr_with->id != with) {
+             cr_with = cr_cache[field_index] =
+@@ -91014,7 +91160,7 @@
+                 continue;
+             }
+ 
+-            cr = flecs_query_impl(query)->cr_cache[t] = flecs_components_get(
++            cr = ctx->qit->cr_cache[t] = flecs_components_get(
+                 ctx->world, query->terms[t].id);
+             if (!cr) {
+                 return false;
+@@ -91040,7 +91186,7 @@
+     }
+ 
+     uint64_t q_filter = q->bloom_filter;
+-    ecs_component_record_t **cr_cache = query->cr_cache;
++    ecs_component_record_t **cr_cache = ctx->qit->cr_cache;
+ 
+ next:
+     {
+@@ -91196,7 +91342,7 @@
+                 continue;
+             }
+ 
+-            ecs_component_record_t *cr = query->cr_cache[t];
++            ecs_component_record_t *cr = ctx->qit->cr_cache[t];
+             ecs_assert(cr != NULL, ECS_INTERNAL_ERROR, NULL);
+ 
+             const ecs_table_cache_elem_t *elem_with = flecs_table_cache_get_elem(
+@@ -93774,6 +93920,9 @@
      bool is_async_block;
      bool retains_script;
      bool free_pending;
@@ -401,7 +565,7 @@
  };
  
  static void flecs_script_future_lock(
-@@ -93819,6 +93952,10 @@
+@@ -93819,6 +93968,10 @@
  {
      ecs_script_future_t *future = ecs_os_calloc_t(ecs_script_future_t);
      future->type = type;
@@ -412,7 +576,7 @@
      future->cancel = calldata->async_cancel;
      future->function_ctx = (ecs_function_ctx_t){
          .world = world,
-@@ -93934,7 +94071,9 @@
+@@ -93934,7 +94087,9 @@
      }
  
      if (future->value.ptr) {
@@ -423,7 +587,7 @@
      }
  
      ecs_os_free(future->error);
-@@ -93964,9 +94103,10 @@
+@@ -93964,9 +94119,10 @@
          goto error;
      }
  
@@ -437,7 +601,7 @@
      future->status = EcsScriptFutureResolved;
      flecs_script_future_unlock(future);
      return 0;
-@@ -94259,6 +94399,77 @@
+@@ -94259,6 +94415,77 @@
      return true;
  }
  
@@ -515,7 +679,7 @@
  static void flecs_script_task_push_this(
      ecs_script_eval_visitor_t *v,
      ecs_script_runtime_t *runtime,
-@@ -94393,6 +94604,8 @@
+@@ -94393,6 +94620,8 @@
          v->vars = ecs_script_vars_pop(v->vars);
      }
  
@@ -524,7 +688,7 @@
      if (task->is_async_block) {
          flecs_script_state_fini(&task->state);
      }
-@@ -94480,6 +94693,7 @@
+@@ -94480,6 +94709,7 @@
      }
  
      result->initial_vars = result->v->vars;
@@ -532,7 +696,7 @@
      return result;
  error:
      return NULL;
-@@ -94518,12 +94732,16 @@
+@@ -94518,12 +94748,16 @@
      world_rt->error = false;
      world_rt->eval_depth ++;
      flecs_script_run_status_t status;
@@ -550,7 +714,7 @@
      world_rt->eval_depth --;
      bool nested_error = world_rt->error;
      world_rt->error = prev_error;
-@@ -94916,6 +95134,7 @@
+@@ -94916,6 +95150,7 @@
      }
  
      task->initial_vars = tv->vars;

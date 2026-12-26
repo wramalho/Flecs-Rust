@@ -219,3 +219,58 @@ fn child_created_with_parent_emits_childof_event() {
         "OnAdd observer for (ChildOf, Wildcard) did not fire for a Parent-hierarchy child"
     );
 }
+
+/// A query with a variable target finds the pairs of an entity whose id was
+/// recycled. The component record of `(R, target)` is freed when the target is
+/// deleted, and the next entity with that id makes the same pair id again, with
+/// a record elsewhere: Flecs 4.2.0 kept the freed record in the query and went on
+/// reading it, so the query found nothing. This fork carries Flecs' later fix (the
+/// iterator holds the records).
+#[test]
+fn query_finds_the_pairs_of_a_recycled_target() {
+    #[derive(Component)]
+    struct R;
+    #[derive(Component)]
+    struct Value(i32);
+
+    let world = World::new();
+    for cached in [false, true] {
+        let mut builder = world.query::<&Value>();
+        builder.with(R).second().set_var("$target");
+        if cached {
+            builder.set_cached();
+        }
+        let query = builder.build();
+        let target_var = query.find_var("target").unwrap();
+        let found = |target: Entity| {
+            let mut values = Vec::new();
+            query
+                .iterable()
+                .set_var(target_var, target)
+                .each(|value| values.push(value.0));
+            values
+        };
+
+        let first = world.entity().id();
+        let other = world.entity().id();
+        let in_first = world.entity().set(Value(1)).add((R, first)).id();
+        let in_other = world.entity().set(Value(2)).add((R, other)).id();
+        assert_eq!(found(first), [1], "cached: {cached}");
+
+        // The record of `(R, other)` is freed last, so the next pair takes its memory and
+        // the one of `(R, first)` stays free, with its old contents.
+        world.entity_from_id(in_first).destruct();
+        world.entity_from_id(first).destruct();
+        world.entity_from_id(in_other).destruct();
+        world.entity_from_id(other).destruct();
+        let recycled = loop {
+            let entity = world.entity().id();
+            if *entity as u32 == *first as u32 {
+                break entity;
+            }
+        };
+        assert_ne!(recycled, first, "a new generation of the same id");
+        world.entity().set(Value(3)).add((R, recycled));
+        assert_eq!(found(recycled), [3], "cached: {cached}");
+    }
+}
